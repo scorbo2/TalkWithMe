@@ -847,6 +847,7 @@ standalone script under `impl/` with per-engine install notes.
   - Bug fix: better 422 handling (#173)
   - Bug fix: bad guard could mute all pending sentences (#174)
   - Option to choose the chat bubble avatar size (Small / Medium / Large / X-Large) (#183)
+  - Clean up `AGENTS.md` a lot (#185)
 
 ## License
 

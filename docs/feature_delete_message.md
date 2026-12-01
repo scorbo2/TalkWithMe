@@ -107,7 +107,11 @@ session holds the current room's history exclusively).
 
 The AGENTS.md "API endpoints" table must gain a row for this endpoint —
 `tests/test_docs.py` asserts the table matches the routes registered on the
-app, and will fail a clean run otherwise.
+app, and will fail a clean run otherwise. (That requirement is unchanged.
+What has moved: the *narrative* behind this endpoint's file-sweeping and the
+clip-name rules it shares with audio serving now lives in
+[feature_persistence_path_safety.md](feature_persistence_path_safety.md),
+and `AGENTS.md` keeps only a summary row pointing there.)
 
 ### Persistence changes
 
@@ -219,7 +223,7 @@ Per-file change map:
 | `app/routers/persistence.py` | New `DELETE /api/persist/message/{room_name}/{message_id}` route (~20 LOC): call `delete_message()`, 404 on `False`, then conditionally `session.remove_message_by_id()` when the room is the current one. |
 | `static/chat.js` | `addDeleteButtonToRow(row, messageId)` helper + wiring into the four render paths: `appendUserBubble()`, `appendPersistedUserBubble()`, `appendPersistedAssistantBubble()`, and the live assistant row (button rendered on bubble creation, disabled until the `done` or `error` handler enables it). Click handler per the UI spec (~70 LOC). |
 | `static/style.css` | `.message-delete-btn` styling modeled on `.audio-play-btn`, hover-reveal on `.message-row` (~20 LOC). |
-| `AGENTS.md` | Add the endpoint to the API table (required by `test_docs.py`); a sentence in the "Chat persistence" section noting single-message deletion. |
+| `AGENTS.md` | Add the endpoint to the API table (required by `test_docs.py`); a sentence in the "Chat persistence" section noting single-message deletion. *(Still correct; the sentence is now a two-line summary that links to `docs/feature_persistence_path_safety.md` rather than a re-telling.)* |
 
 ### Considered and rejected: gating the button on audio completion
 

@@ -92,3 +92,16 @@ default room's flag. The same `PUT /api/chatrooms/{name}/echo-chamber` endpoint 
 `default`, the checkbox is enabled in the default room, and the chat flow reads the flag through
 `room_echo_enabled()` in `app/config.py` (single source of truth for both default and named rooms).
 
+---
+
+## Addendum 2: carrying the flag through every rebuild
+
+The implicit **`"default"` room** always exists and always contains all configured personas. It cannot be created, persona-assigned, or deleted (the API rejects attempts with 400/409), and `GET /api/chatrooms/all` / `GET /api/chatrooms/default` synthesize it on the fly from the persona list. Its one modifiable property is the echo chamber flag: `PUT /api/chatrooms/default/echo-chamber` persists it in the top-level `default_echo_chamber` key of `chatrooms.yaml` (the room itself has no record there), and every config-rebuilding endpoint (room create/delete, persona assignment, persona rename/delete cascades) must carry the flag over — any rebuild of the room list goes through `ChatRoomsConfig.with_rooms()`, which preserves `default_echo_chamber` (constructing `ChatRoomsConfig(chat_rooms=...)` directly drops it).
+
+The mechanical rule: **any** rebuild of the room list goes through
+`ChatRoomsConfig.with_rooms()`, which preserves `default_echo_chamber`. Constructing
+`ChatRoomsConfig(chat_rooms=...)` directly drops it — which is how a persona rename could
+silently un-flag the default room's echo chamber.
+
+Tests: `tests/test_config.py`, `tests/test_routers_chatrooms.py`, and the echo paths in
+`tests/test_chat_sse.py`.

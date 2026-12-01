@@ -242,3 +242,28 @@ curl -s -X POST localhost:8000/api/tts \
 python -m pytest tests/test_routers_tts_stt.py tests/test_tts_stt_clients.py
 node tests/test_tts_resilience.js
 ```
+
+---
+
+## Addendum: the outcome → status table, and why it is subscripted
+
+`app/routers/tts.py::_FAILURE_HTTP_STATUS` is the single mapping (`INACTIVE → 503`, `LOCAL_REFUSAL → 422`, `LOCAL_FAILURE → 502`) and it is **subscripted, never `.get(..., 502)`**: an outcome with no row raises `KeyError` naming itself instead of quietly inheriting the ask-me-again bucket — that silent default is precisely what made issue #171 cheap to leave in (the branch compared `detail` against a hand-copied duplicate of `synthesize()`'s sentence, so rewording that sentence in `tts_client.py` degraded 503 → 502 with the entire suite green). Two guards keep it dead: `test_every_synthesis_outcome_is_classified_by_the_router` walks the enum (so the `KeyError` stays in the commit that adds a member), and `SynthesisResult.__post_init__` refuses a result whose fields contradict its outcome — audio on a failure, or an `engine_status` on a locally-decided outcome, i.e. a rival signal for a code the router derives from `outcome` alone. The inactive sentence itself lives in `tts_client.INACTIVE_DETAIL` (shared with the `/api/tts/capabilities` inactive 503) and is **presentation only**.
+
+Two guards keep that dead:
+
+- `tests/test_routers_tts_stt.py::test_every_synthesis_outcome_is_classified_by_the_router`
+  walks the enum, so a member with no row fails in the commit that adds it (its sibling
+  `test_every_synthesis_outcome_declares_whether_it_is_a_voice_verdict` is the same trick for
+  the `refusal` class).
+- `SynthesisResult.__post_init__` refuses a result whose fields contradict its outcome —
+  audio on a failure, or an `engine_status` on a locally-decided outcome. A field that
+  contradicts the outcome is a *rival signal* for a code the router derives from `outcome`
+  alone.
+
+And the mapping the browser sees: an `ENGINE_VERDICT` is classified by the engine's own
+number through `ENGINE_REFUSAL_STATUSES` — engine **422 and 400 → app 422** with the engine's
+sentence (both are permanent verdicts about app-side configuration: the text, the persona's
+clip, a stale `tts.parameters` entry; the client's axis is permanent-vs-transient, not blame.
+Mapping the clip 400 to 502 hid its advice in a console and let the client re-pay a Whisper
+pass per sentence forever), anything else → 502 (an engine hiccup, worth asking again). In
+every case the engine's own words become the `detail`.

@@ -155,3 +155,24 @@ attribute is written anyway (`"medium"`), it simply matches no override.
   `body.dataset.avatarSize` and that no `static/*.js` compares a raw size
   string (that last guard's name list is scraped too — a hand-typed list stops
   guarding the newest name the day it appears).
+
+---
+
+## Boundaries and the four-edit rule
+
+Deliberate boundaries: `PUT /api/settings` **422s** an unknown name (the `<select>` cannot produce one), while a hand-edited `settings.yaml` typo warns once at startup and falls back to `medium` (startup must never abort over a cosmetic preference). Only assistant rows are affected (user rows have no avatar), and the sidebar / picker / editor bubbles keep their own fixed sizes.
+
+**Adding a size is four edits and zero JS**: the name in `AVATAR_SIZES` in `app/config.py` *and* `static/state.js`, one `<option>` in the modal, one `body[data-avatar-size="…"]` token rule in `style.css` — and both suites cross-check all four, because a name missing from the API list 422s every save of it while a name missing from CSS renders at the default size with no explanation. `x-large` (128px) is a big-screen option: `.message-row` is capped at `max-width: 80%` and the avatar is `flex-shrink: 0`, so it eats ~64px out of the text column.
+
+Both suites cross-check all four sites: `tests/test_config.py::TestAvatarSizeNameContract`
+(python ↔ template ↔ `state.js`) and `tests/test_avatar_size.js` (the modal `<select>` ↔
+`style.css`, scraped rather than hand-listed, in **both** drift directions, and asserting the
+selectable names form an ascending pixel ladder in modal order). That redundancy is the
+point: a name missing from the API list 422s every save of it, and a name missing from CSS
+renders at the default size with no explanation.
+
+Also pinned there: `medium` is the pre-feature pixels and lives in the `--bubble-avatar-*`
+`:root` tokens, so an `avatar_size`-less `settings.yaml` renders unchanged; `.bubble-avatar`
+may only size from those tokens, never from hard-coded px; and an unknown size (older server
+payload, hand-edited yaml, tampered `<select>`) normalizes to `medium` and is never laundered
+back into the save payload.
