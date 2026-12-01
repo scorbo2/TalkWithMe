@@ -11,9 +11,11 @@ from app.models import (
     ChatRoomCreateRequest,
     EchoChamberRequest,
     GeneralSettingsRequest,
+    GeneralSettingsResponse,
     PersonaDetailResponse,
     PersonaResponse,
     SessionPersonasRequest,
+    SettingsResponse,
     SettingsUpdateRequest,
     STTRequest,
     TTSSettingsRequest,
@@ -206,6 +208,64 @@ class TestGeneralSettingsRequestPartialUpdate:
         # merge rather than reach GeneralConfig as invalid data.
         dumped = GeneralSettingsRequest(avatar_size=None).model_dump(exclude_none=True)
         assert "avatar_size" not in dumped
+
+
+def _general_response(**overrides) -> dict:
+    """A complete GeneralSettingsResponse as the router would build it."""
+    payload = {
+        "persona_name_mentions": True,
+        "max_persona_replies": 1,
+        "max_turns_for_context": 6,
+        "show_tool_calls": True,
+        "enable_persona_memories": True,
+        "global_system_prompt": "",
+        "avatar_size": "medium",
+    }
+    payload.update(overrides)
+    return GeneralSettingsResponse(**payload).model_dump()
+
+
+class TestGeneralSettingsResponseAvatarSize:
+    """GET /api/settings must answer avatar_size with the SAME closed set the
+    request accepts (PR #184 review). Typing it as a plain ``str`` made the
+    documented contract looser than the enforced one: the OpenAPI schema
+    advertised "any string" for a value GeneralConfig can only ever hold as one
+    of AVATAR_SIZES."""
+
+    @pytest.mark.parametrize("size", list(app_config.AVATAR_SIZES))
+    def test_general_settings_response_serializes_every_known_avatar_size(self, size):
+        # GIVEN a size the config layer can legitimately hold (it is in the
+        # closed set the request also accepts),
+        # WHEN the response model serializes it,
+        # THEN it passes through untouched — the response model must never
+        # become the thing that turns a valid cosmetic preference into a
+        # ResponseValidationError 500 on the whole settings payload.
+        assert _general_response(avatar_size=size)["avatar_size"] == size
+
+    @pytest.mark.parametrize("size", ["huge", "Medium", "LARGE", "", None])
+    def test_general_response_withAvatarSizeOutsideTheClosedSet_shouldFailValidation(self, size):
+        # GIVEN a name the app cannot render (no stylesheet rule behind it) —
+        # i.e. an invariant violation somewhere upstream, not user input,
+        # WHEN the response model is built with it,
+        # THEN it is rejected rather than shipped. Pinning this is what keeps
+        # the response side strict: relax avatar_size back to str and this
+        # test fails instead of silently re-opening the looser schema.
+        with pytest.raises(ValidationError):
+            _general_response(avatar_size=size)
+
+    def test_general_settings_response_advertises_the_closed_set_in_its_schema(self):
+        # The point of the strict type is the PUBLISHED contract: whoever reads
+        # /docs must see the same names the modal's <select> offers, derived
+        # from AVATAR_SIZES rather than hand-copied into a schema. Asserted
+        # against the generated schema rather than the Python annotation
+        # because the schema is what a client actually sees.
+        schema = SettingsResponse.model_json_schema()
+        general_ref = schema["properties"]["general"]["$ref"].split("/")[-1]
+
+        assert (
+            schema["$defs"][general_ref]["properties"]["avatar_size"]["enum"]
+            == list(app_config.AVATAR_SIZES)
+        )
 
 
 class TestSettingsUpdateRequest:

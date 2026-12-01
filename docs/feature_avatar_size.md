@@ -33,7 +33,7 @@ One symbolic name travels through four files that never import each other:
 | File | Role |
 |------|------|
 | `app/config.py` | `AVATAR_SIZES` / `DEFAULT_AVATAR_SIZE` + `GeneralConfig.avatar_size` — the API contract, persisted in `settings.yaml` |
-| `app/models.py` | `GeneralSettingsRequest.avatar_size` (`Optional[Literal[...]]`) + `GeneralSettingsResponse.avatar_size` |
+| `app/models.py` | `GeneralSettingsRequest.avatar_size` (`Optional[AvatarSize]`) + `GeneralSettingsResponse.avatar_size` (`AvatarSize`) — both halves of the API use the one `AvatarSize` alias from `app/config.py`, so the request cannot drift from what the response promises (and from what `/docs` advertises) |
 | `templates/index.html` | `<select id="gsf-avatar-size">` — the options the user can pick |
 | `static/state.js` | `AVATAR_SIZES` / `DEFAULT_AVATAR_SIZE` / `avatarSize` — the frontend copy of the name list |
 | `static/utils.js` | `normalizeAvatarSize()` + `applyAvatarSize()` — the only writer of `body[data-avatar-size]` |
@@ -134,7 +134,12 @@ attribute is written anyway (`"medium"`), it simply matches no override.
   import Python), and without it a size added to the UI but not to the API is
   green in both suites while every save of it 422s.
 - `tests/test_models.py` — the partial-update semantics of
-  `GeneralSettingsRequest.avatar_size` (omitted = keep, unknown = rejected).
+  `GeneralSettingsRequest.avatar_size` (omitted = keep, unknown = rejected), and
+  `TestGeneralSettingsResponseAvatarSize`, which pins the response side to the
+  same set: every known name serializes (the response model must never be what
+  500s a valid preference), an unknown one is refused, and the **generated JSON
+  schema** carries an enum equal to `AVATAR_SIZES` — because the schema is what
+  a client reads, and it is also the only thing the strict type actually buys.
 - `tests/test_routers_settings.py` — GET exposes it, PUT round-trips it to
   `settings.yaml` (parametrized over `AVATAR_SIZES`, so a new name is covered
   through the HTTP layer the moment it joins the list), a save from the *Servers*

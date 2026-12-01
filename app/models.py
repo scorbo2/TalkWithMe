@@ -302,7 +302,16 @@ class GeneralSettingsResponse(BaseModel):
     show_tool_calls: bool
     enable_persona_memories: bool
     global_system_prompt: str
-    avatar_size: str
+    # The same AvatarSize alias GeneralSettingsRequest uses, so this closed set
+    # stays one fact in one place and the published schema of GET /api/settings
+    # describes the four names the app can actually hold rather than "any
+    # string". This strictness documents, it does not defend: the value arrives
+    # from a validated GeneralConfig (whose before-validator normalises
+    # hand-edited yaml at load), so nothing reachable can violate it. The
+    # enforcing layer is the frontend's normalizeAvatarSize(), which is the one
+    # that meets strangers — a browser pointed at an older or newer server gets
+    # no enum here at all.
+    avatar_size: AvatarSize
 
 
 class SettingsResponse(BaseModel):
