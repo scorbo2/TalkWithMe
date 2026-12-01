@@ -27,6 +27,7 @@ Follow the development of this app on my YouTube channel:
 - Optional MCP tools: let any persona call tools served by MCP servers (e.g. fetch web pages, run queries)
 - Fully local — no internet required, no authentication. You can connect to remote LLMs with an API key if you wish, but TalkWithMe can be run 100% locally. NOTE: only connect to remote LLMs that you trust.
 - Theme chooser in the top-right: Dark (default), Light, Matrix, and Blues
+- Choose the size of the persona avatars next to each reply (Small / Medium / Large / X-Large)
 - Each room persists its text and audio messages
 - Copy any message's text with one click (hover a bubble: 📋 sits beside 🗑)
 
@@ -348,6 +349,35 @@ Select "Add persona" to add personas to the current room.
 Click the red "x" control next to a persona in the list to unassign them from this room.
 This does not delete the persona - they are still available to be assigned to other rooms.
 A persona can be assigned to any number of rooms simultaneously.
+
+### Avatar size
+
+If you'd like the persona avatars next to each reply to be bigger (or smaller), open the
+**Settings** dialog (the gear in the top bar) and pick **Avatar Size**:
+
+- **Small** — 44px discs, more room for text on a narrow window
+- **Medium** — the size TalkWithMe has always used (the default)
+- **Large** — 96px discs, easiest to tell personas apart
+- **X-Large** — 128px discs, for a big monitor or a persona you want impossible to miss
+
+The change applies immediately, to the messages already on screen as well as new replies —
+no reload needed — and it is remembered in `settings.yaml`, so it survives a browser change.
+
+A few things worth knowing:
+
+- It only affects the avatar next to a **persona's** reply. Your own bubbles have no avatar,
+  and the persona lists in the sidebar and dialogs keep their compact size.
+- Bubbles share a row with their avatar, so a bigger disc costs the text column some width
+  (**Large** about 32px, **X-Large** about 64px). On a phone-sized window that means taller
+  bubbles — **X-Large** there leaves the text quite a narrow column, so it is really a
+  big-screen choice.
+- If your persona's avatar image is small (say 64×64), **Large** and **X-Large** will upscale
+  it and it may look soft. Re-upload a bigger image in the Persona editor if that bothers you.
+- Hand-editing `settings.yaml` is allowed but the value must be spelled exactly
+  (`small`, `medium`, `large` or `x-large`); a typo is reported in the server log at startup
+  and the default is used instead of refusing to start.
+
+See [docs/feature_avatar_size.md](docs/feature_avatar_size.md) for the details.
 
 ## API Endpoints and project structure
 
@@ -816,6 +846,7 @@ standalone script under `impl/` with per-engine install notes.
   - Bug fix: better click handling for closing modals (#172)
   - Bug fix: better 422 handling (#173)
   - Bug fix: bad guard could mute all pending sentences (#174)
+  - Option to choose the chat bubble avatar size (Small / Medium / Large / X-Large) (#183)
 
 ## License
 

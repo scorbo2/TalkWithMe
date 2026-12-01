@@ -29,8 +29,8 @@ async function init() {
 }
 
 /**
- * Fetch general settings from the server. Currently only used to gate
- * the persona-name-mention detection feature.
+ * Fetch general settings from the server. Gates the persona-name-mention
+ * detection feature and applies the chat-bubble avatar size.
  */
 async function loadGeneralSettings() {
     try {
@@ -41,6 +41,10 @@ async function loadGeneralSettings() {
             personaNameMentionsEnabled = data.general.persona_name_mentions;
             maxPersonaReplies = data.general.max_persona_replies ?? 1;
             maxTurnsForContext = data.general.max_turns_for_context ?? 6;
+            // Must run before the first history render below — the attribute
+            // is what the stylesheet sizes avatars from, and setting it later
+            // would flash the default size first.
+            avatarSize = applyAvatarSize(data.general.avatar_size);
         }
     } catch (err) {
         console.warn("Failed to load general settings, using defaults:", err);

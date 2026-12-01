@@ -13,7 +13,7 @@ the two stock example personas when no Personas directory exists yet.
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -45,6 +45,35 @@ MAX_PERSONA_REPLIES = 12
 here and by GeneralSettingsRequest in models.py, so a future cap change is
 a one-line job (the old hard-coded 4 lived in both models plus the
 frontend, and all four had to move in lockstep)."""
+
+# Chat-bubble avatar size (docs/feature_avatar_size.md). The names are the
+# whole contract: they are the API value, the `body[data-avatar-size=...]`
+# selector in static/style.css, and the <select> options in the General
+# settings modal. Deliberately symbolic (no pixel numbers here) — the pixels
+# belong to the stylesheet, which is the only place that knows what a
+# "large" avatar actually measures.
+AVATAR_SIZE_SMALL = "small"
+AVATAR_SIZE_MEDIUM = "medium"
+AVATAR_SIZE_LARGE = "large"
+AVATAR_SIZE_X_LARGE = "x-large"
+AVATAR_SIZES = (
+    AVATAR_SIZE_SMALL,
+    AVATAR_SIZE_MEDIUM,
+    AVATAR_SIZE_LARGE,
+    AVATAR_SIZE_X_LARGE,
+)
+DEFAULT_AVATAR_SIZE = AVATAR_SIZE_MEDIUM
+"""The size the UI shipped with before the option existed, so a settings.yaml
+that never mentions `avatar_size` (i.e. every existing install) renders
+exactly the bubbles it rendered yesterday."""
+
+AvatarSize = Literal[
+    AVATAR_SIZE_SMALL,
+    AVATAR_SIZE_MEDIUM,
+    AVATAR_SIZE_LARGE,
+    AVATAR_SIZE_X_LARGE,
+]
+"""The allowed set as a type, so models.py never re-types the tuple."""
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +230,11 @@ class GeneralConfig(BaseModel):
     # restart, because the directory is resolved at startup and by the
     # persona router from this cache.
     personas_directory: Optional[str] = None
+    # Display-only: how big the persona bubble avatar is in the chat panel
+    # (docs/feature_avatar_size.md). Read by the frontend only — no LLM, TTS
+    # or persistence effect. _coerce_hand_edited_yaml normalises anything
+    # else to DEFAULT_AVATAR_SIZE, so this field can never hold garbage.
+    avatar_size: AvatarSize = DEFAULT_AVATAR_SIZE
 
     @model_validator(mode="before")
     @classmethod
@@ -219,6 +253,11 @@ class GeneralConfig(BaseModel):
         what is just an empty value. Coerce null -> "" (same as omitting the
         key); no warning, because an intentionally-cleared field would log on
         every startup.
+
+        avatar_size has no "empty means off" reading, so a bare key, a typo
+        ("Avatar_Size", "big") or a non-string is a typo full stop: warn and
+        fall back to the historical size. The Literal type alone would abort
+        startup over a cosmetic display preference.
         """
         if not isinstance(data, dict):
             return data
@@ -233,6 +272,13 @@ class GeneralConfig(BaseModel):
                 data = {**data, "enable_persona_memories": True}
         if "global_system_prompt" in data and data["global_system_prompt"] is None:
             data = {**data, "global_system_prompt": ""}
+        if "avatar_size" in data and data["avatar_size"] not in AVATAR_SIZES:
+            logger.warning(
+                "settings.yaml: invalid general.avatar_size %r; expected one of "
+                "%s, assuming the default (%s)",
+                data["avatar_size"], ", ".join(AVATAR_SIZES), DEFAULT_AVATAR_SIZE,
+            )
+            data = {**data, "avatar_size": DEFAULT_AVATAR_SIZE}
         return data
 
 

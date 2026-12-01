@@ -439,6 +439,18 @@
                             <label for="gsf-max-turns-for-context">Max Turns for Context <span class="field-hint">(1–50)</span></label>
                             <input id="gsf-max-turns-for-context" type="number" min="1" max="50" required>
                         </div>
+                        <div class="form-row form-row-inline">
+                            <div class="form-col">
+                                <label for="gsf-avatar-size">Avatar Size</label>
+                                <select id="gsf-avatar-size">
+                                    <option value="small">Small</option>
+                                    <option value="medium">Medium</option>
+                                    <option value="large">Large</option>
+                                    <option value="x-large">X-Large</option>
+                                </select>
+                                <span class="field-hint">Size of the persona bubble avatar next to each reply. Applies immediately, to old messages too.</span>
+                            </div>
+                        </div>
                         <div class="form-row">
                             <label for="gsf-global-system-prompt">Global System Prompt <span class="field-hint">(optional)</span></label>
                             <textarea id="gsf-global-system-prompt" rows="3" placeholder="e.g. Do not use markdown in responses. Use plain text only."></textarea>

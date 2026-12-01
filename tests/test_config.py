@@ -1,6 +1,7 @@
 """Tests for app/config.py — model validation and YAML load/save behaviour."""
 
 import ast
+import re
 from pathlib import Path
 
 import logging
@@ -315,6 +316,111 @@ class TestGeneralConfigEnablePersonaMemories:
             cfg = GeneralConfig(show_tool_calls=False)
         assert cfg.enable_persona_memories is True
         assert "enable_persona_memories" not in caplog.text
+
+
+class TestGeneralConfigAvatarSize:
+    """general.avatar_size is display-only (docs/feature_avatar_size.md) and a
+    closed set: the stylesheet has exactly one rule per name, so a hand-edited
+    typo must degrade to the historical size, never reach the frontend as a
+    name with no rule behind it — and never abort startup over a cosmetic
+    preference either."""
+
+    def test_avatar_size_defaults_to_medium(self):
+        # "medium" is the size the UI shipped with before the option existed,
+        # so a settings.yaml that never mentions it renders unchanged.
+        assert GeneralConfig().avatar_size == app_config.DEFAULT_AVATAR_SIZE == "medium"
+
+    @pytest.mark.parametrize("size", list(app_config.AVATAR_SIZES))
+    def test_avatar_size_known_names_preserved(self, size):
+        assert GeneralConfig(avatar_size=size).avatar_size == size
+
+    @pytest.mark.parametrize("size", ["huge", "Medium", "big", "", None, 0, [], "MEDIA"])
+    def test_avatar_size_unknown_value_warns_and_falls_back_to_medium(self, size, caplog):
+        with caplog.at_level(logging.WARNING):
+            cfg = GeneralConfig(avatar_size=size)
+        assert cfg.avatar_size == "medium"
+        assert "invalid general.avatar_size" in caplog.text
+
+    def test_avatar_size_typo_never_raises_so_startup_survives(self, caplog):
+        # The Literal type alone would make "avatar_size: Large" a
+        # ValidationError and take the whole app down; the before-validator
+        # must catch it first. Reaching the assert IS the pass condition.
+        with caplog.at_level(logging.WARNING):
+            cfg = GeneralConfig(avatar_size="Large")
+        assert cfg.avatar_size == "medium"
+
+    def test_avatar_size_key_absent_keeps_default_without_warning(self, caplog):
+        with caplog.at_level(logging.WARNING):
+            cfg = GeneralConfig(show_tool_calls=False)
+        assert cfg.avatar_size == "medium"
+        assert "avatar_size" not in caplog.text
+
+    def test_avatar_size_warning_names_the_offending_value(self, caplog):
+        # The app carries on silently, so the log is the only clue that the
+        # user's setting was ignored — it must quote what they wrote.
+        with caplog.at_level(logging.WARNING):
+            GeneralConfig(avatar_size="ginormous")
+        assert "ginormous" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# The avatar-size name list is a contract spread over four files that never
+# import each other (docs/feature_avatar_size.md). tests/test_avatar_size.js
+# cross-checks three of them (the <select>, state.js, style.css) but it is a
+# plain-Node suite: it cannot open app/config.py, so the API side of the list
+# is invisible to it. These two checks are the missing links — a name added to
+# the modal and the stylesheet but not to AVATAR_SIZES leaves BOTH suites green
+# while every save of that size 422s and the user's avatar silently stays at
+# the default. (Adding "x-large" is exactly the commit that would have shipped
+# that drift.)
+# ---------------------------------------------------------------------------
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_AVATAR_SELECT_ID = "gsf-avatar-size"
+
+
+def _modal_select_avatar_sizes() -> list:
+    """The <option> values the General settings modal actually offers."""
+    html = (_REPO_ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+    select = re.search(
+        rf'<select id="{_AVATAR_SELECT_ID}">(.*?)</select>', html, re.DOTALL
+    )
+    assert select, (
+        f"templates/index.html has no <select id=\"{_AVATAR_SELECT_ID}\"> — the "
+        "General settings modal lost its Avatar Size field, and this check "
+        "would otherwise pass on an empty list"
+    )
+    sizes = re.findall(r'<option value="([^"]*)"', select.group(1))
+    assert sizes, f"the {_AVATAR_SELECT_ID} <select> has no <option value=...>"
+    return sizes
+
+
+def _frontend_avatar_sizes() -> list:
+    """The AVATAR_SIZES literal in static/state.js."""
+    js = (_REPO_ROOT / "static" / "state.js").read_text(encoding="utf-8")
+    declaration = re.search(r"const AVATAR_SIZES = \[([^\]]*)\];", js)
+    assert declaration, (
+        "static/state.js no longer declares AVATAR_SIZES as a literal array — "
+        "the scraper would report an empty list and the comparison below "
+        "would be vacuously green"
+    )
+    return re.findall(r'"([^"]*)"', declaration.group(1))
+
+
+class TestAvatarSizeNameContract:
+    """app/config.py must name exactly the sizes the UI can produce, in order."""
+
+    def test_avatar_sizes_match_the_modal_select(self):
+        assert list(app_config.AVATAR_SIZES) == _modal_select_avatar_sizes()
+
+    def test_avatar_sizes_match_the_frontend_name_list(self):
+        assert list(app_config.AVATAR_SIZES) == _frontend_avatar_sizes()
+
+    def test_default_avatar_size_is_a_known_name(self):
+        # DEFAULT_AVATAR_SIZE is what a typo and a keyless settings.yaml both
+        # resolve to; a default outside the set would make the fallback itself
+        # the thing the stylesheet has no rule for.
+        assert app_config.DEFAULT_AVATAR_SIZE in app_config.AVATAR_SIZES
 
 
 # ---------------------------------------------------------------------------
@@ -637,6 +743,34 @@ general:
         settings = app_config.load_settings(path)
         assert settings.general.global_system_prompt == ""
 
+    def test_load_settings_avatar_size_read_from_yaml(self, tmp_path):
+        path = tmp_path / "settings.yaml"
+        path.write_text(
+            """
+general:
+  avatar_size: large
+"""
+        )
+        settings = app_config.load_settings(path)
+        assert settings.general.avatar_size == "large"
+
+    def test_load_settings_avatar_size_typo_starts_with_default_and_warns(self, tmp_path, caplog):
+        # The user-visible scenario: a hand-edited settings.yaml says
+        # "avatar_size: big". The app must start (bubbles at the historical
+        # size) with a warning naming the typo — not crash, and not render an
+        # unstyled avatar.
+        path = tmp_path / "settings.yaml"
+        path.write_text(
+            """
+general:
+  avatar_size: big
+"""
+        )
+        with caplog.at_level(logging.WARNING):
+            settings = app_config.load_settings(path)
+        assert settings.general.avatar_size == "medium"
+        assert "invalid general.avatar_size" in caplog.text
+
     def test_load_chatrooms_parses_rooms(self, tmp_path):
         path = tmp_path / "chatrooms.yaml"
         path.write_text(
@@ -793,6 +927,24 @@ class TestSaveLoadRoundTrip:
 
         reloaded = yaml.safe_load(path.read_text())
         assert reloaded["general"]["global_system_prompt"] == ""
+
+    def test_save_settings_round_trip_avatar_size_as_plain_string(self, tmp_path):
+        # Literal-backed on the model, plain str on disk: safe_dump must never
+        # emit an enum/tag the loader would refuse to read back.
+        path = tmp_path / "settings.yaml"
+        app_config.save_settings(
+            make_settings(general=GeneralConfig(avatar_size="small")), path)
+
+        reloaded = yaml.safe_load(path.read_text())
+        assert reloaded["general"]["avatar_size"] == "small"
+        assert app_config.load_settings(path).general.avatar_size == "small"
+
+    def test_save_settings_round_trip_avatar_size_defaults_to_medium(self, tmp_path):
+        path = tmp_path / "settings.yaml"
+        app_config.save_settings(make_settings(), path)
+
+        reloaded = yaml.safe_load(path.read_text())
+        assert reloaded["general"]["avatar_size"] == "medium"
 
     def test_save_chatrooms_round_trip(self, tmp_path):
         path = tmp_path / "chatrooms.yaml"

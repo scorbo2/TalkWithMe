@@ -7,6 +7,7 @@ conftest.py; nothing here touches the real chatrooms/ directory.
 import base64
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,22 @@ from app.models import ChatMessage
 from app.services.mime import EXTENSION_SAFE_RE_CLASS
 
 B64_AUDIO = base64.b64encode(b"RIFF-fake-wav-bytes").decode("ascii")
+
+
+def pin_staged_audio_hex(monkeypatch, hex8: str) -> None:
+    """Make `_staged_audio_filename()` deterministic for one test.
+
+    The staged name interpolates `uuid4().hex[:8]`, so any assertion about the
+    *shape* of a staged name is a coin flip unless the hex is pinned — see
+    test_blank_id_staged_name_whose_hex8_is_all_digits_is_still_clip_shaped
+    for the case that used to fail roughly one run in forty. Pin it per test,
+    never globally: other tests here rely on two staged files getting
+    DIFFERENT names.
+    """
+    monkeypatch.setattr(
+        persistence.uuid, "uuid4",
+        lambda: SimpleNamespace(hex=hex8 + "0" * 24),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -229,16 +246,30 @@ class TestServeableAudioFilenames:
         # refused to serve it), and this is the guard that stops a third copy.
         assert EXTENSION_SAFE_RE_CLASS in persistence._CLIP_NAME_RE.pattern
 
-    def test_empty_message_id_yields_an_unserveable_name_which_is_why_the_endpoint_rejects_it(self):
+    def test_empty_message_id_yields_an_unserveable_name_which_is_why_the_endpoint_rejects_it(self, monkeypatch):
         # GIVEN the blank message_id that upload_audio 422s (see
-        # tests/test_routers_persistence.py):
+        # tests/test_routers_persistence.py), and a staged hex that is not
+        # all decimal digits (see pin_staged_audio_hex):
         # THEN the names the writers would build are NOT clip-shaped, proving
         # the 422 is load-bearing rather than tidiness — the allowlist's base
         # segment needs at least one character before the "_".
+        pin_staged_audio_hex(monkeypatch, "a1b2c3d4")
         assert persistence.is_serveable_audio_filename(
             persistence._audio_filename("", 0, "audio/wav")) is False
         assert persistence.is_serveable_audio_filename(
             persistence._staged_audio_filename("", "audio/wav")) is False
+
+    def test_blank_id_staged_name_whose_hex8_is_all_digits_is_still_clip_shaped_so_the_422_is_the_real_guard(self, monkeypatch):
+        # The honest boundary of the test above, pinned rather than sampled:
+        # when the random hex happens to be all decimal digits (~2.3% of
+        # names), "_pending_65498223.wav" satisfies the shape rule — base
+        # "_pending", index "65498223" — so a blank-ID staged file WOULD be
+        # serveable. Nothing in the app can create one, because upload_audio
+        # 422s a blank message_id before either writer runs; that 422, not the
+        # name shape, is what makes a blank-ID recording impossible.
+        pin_staged_audio_hex(monkeypatch, "65498223")
+        assert persistence.is_serveable_audio_filename(
+            persistence._staged_audio_filename("", "audio/wav")) is True
 
     def test_file_named_exactly_like_a_clip_is_serveable_rule_boundary_is_the_name(self):
         # THEN the rule's accepted boundary is pinned: it discriminates by

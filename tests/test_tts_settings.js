@@ -190,6 +190,12 @@ function createSettingsHarness(initial) {
 
     const documentStub = {
         getElementById: elementById,
+        // <body> always exists in a real page, and settings.js now applies the
+        // saved avatar size through document.body.dataset on every save (see
+        // applyAvatarSize in utils.js). A stub without it turns that line into
+        // a TypeError inside submitSettings' catch — which shows up as a
+        // mysteriously "stuck open" modal, not as a missing body.
+        body: makeElement("body"),
         createElement: (tag) => makeElement(tag),
         // A real Text node has no `children` property at all.
         createTextNode: (text) => ({

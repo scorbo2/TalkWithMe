@@ -14,6 +14,16 @@ let selectedPersona = null;
 let personaNameMentionsEnabled = true;
 let maxPersonaReplies = 1;
 let maxTurnsForContext = 6;
+// Chat-bubble avatar size (docs/feature_avatar_size.md) — display-only.
+// These names mirror AVATAR_SIZES in app/config.py (the API contract) and the
+// body[data-avatar-size] rules in static/style.css (the CSS contract);
+// tests/test_avatar_size.js cross-checks them against the modal's <select>.
+// "medium" is the size the UI shipped with before the option existed, so it is
+// both the default and the stylesheet's :root token value — which is also why
+// it is the ONE name here with no CSS override of its own.
+const AVATAR_SIZES = ["small", "medium", "large", "x-large"];
+const DEFAULT_AVATAR_SIZE = "medium";
+let avatarSize = DEFAULT_AVATAR_SIZE;
 let ttsEnabled = false;
 let ttsAvailable = false;
 let ttsStreaming = false;
@@ -225,3 +235,4 @@ const gsfMaxTurnsForContext = document.getElementById("gsf-max-turns-for-context
 const gsfGlobalSystemPrompt = document.getElementById("gsf-global-system-prompt");
 const gsfShowToolCalls = document.getElementById("gsf-show-tool-calls");
 const gsfEnablePersonaMemories = document.getElementById("gsf-enable-persona-memories");
+const gsfAvatarSize = document.getElementById("gsf-avatar-size");

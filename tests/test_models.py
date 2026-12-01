@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from app import config as app_config
 from app.models import (
     AssignPersonasRequest,
     AudioUploadRequest,
@@ -150,6 +151,7 @@ class TestGeneralSettingsRequestPartialUpdate:
             "show_tool_calls": None,
             "enable_persona_memories": None,
             "global_system_prompt": None,
+            "avatar_size": None,
         }
 
     def test_general_settings_request_exclude_none_drops_omitted_fields(self):
@@ -180,6 +182,30 @@ class TestGeneralSettingsRequestPartialUpdate:
     def test_general_settings_request_out_of_range_context_rejected(self):
         with pytest.raises(ValidationError):
             GeneralSettingsRequest(max_turns_for_context=0)
+
+    def test_general_settings_request_omitted_avatar_size_is_dropped(self):
+        # "Keep the current size" is the omission, exactly like every other
+        # general field: the Servers dialog sends no general section at all and
+        # must not reset the user's avatar size.
+        dumped = GeneralSettingsRequest(show_tool_calls=False).model_dump(exclude_none=True)
+        assert "avatar_size" not in dumped
+
+    @pytest.mark.parametrize("size", list(app_config.AVATAR_SIZES))
+    def test_general_settings_request_known_avatar_sizes_accepted(self, size):
+        dumped = GeneralSettingsRequest(avatar_size=size).model_dump(exclude_none=True)
+        assert dumped == {"avatar_size": size}
+
+    @pytest.mark.parametrize("size", ["huge", "Medium", "", 0, ["large"]])
+    def test_general_settings_request_unknown_avatar_size_rejected(self, size):
+        with pytest.raises(ValidationError):
+            GeneralSettingsRequest(avatar_size=size)
+
+    def test_general_settings_request_explicit_null_avatar_size_means_omitted(self):
+        # An explicit null is NOT "set the size to nothing" — it is the same
+        # partial-update sentinel as an absent key, so it must drop out of the
+        # merge rather than reach GeneralConfig as invalid data.
+        dumped = GeneralSettingsRequest(avatar_size=None).model_dump(exclude_none=True)
+        assert "avatar_size" not in dumped
 
 
 class TestSettingsUpdateRequest:
