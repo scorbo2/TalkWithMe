@@ -70,6 +70,47 @@ function renderPersonaAvatar(avatarEl, persona) {
 }
 
 /**
+ * The avatar-size name actually usable, falling back to DEFAULT_AVATAR_SIZE.
+ *
+ * One whitelist for every consumer (the modal's form population, its save
+ * payload, and applyAvatarSize below) — AVATAR_SIZES is a contract shared with
+ * app/config.py, the modal's <select> and style.css, and a second hand-written
+ * equality check against a size name somewhere else is how such contracts
+ * rot (see tests/test_avatar_size.js, which cross-checks all four sites).
+ *
+ * @param {*} size - Anything from the server, settings.yaml or a <select>.
+ * @returns {string} One of AVATAR_SIZES — never the argument unchanged.
+ */
+function normalizeAvatarSize(size) {
+    return AVATAR_SIZES.includes(size) ? size : DEFAULT_AVATAR_SIZE;
+}
+
+/**
+ * Set the chat-bubble avatar size, from the General settings modal.
+ *
+ * Presentation only, and deliberately not a rendering parameter: the size is
+ * a CSS custom property keyed on `body[data-avatar-size]`, so nothing that
+ * draws a bubble — live stream, persisted history, room switch — has to know
+ * the setting exists. One attribute write repaints every avatar already on
+ * screen and every one drawn later, which is why no bubble-creation code is
+ * touched by this feature.
+ *
+ * An unknown or missing value falls back to DEFAULT_AVATAR_SIZE, the size the
+ * UI had before the option existed: a stale client, a settings payload from an
+ * older server, or a hand-edited typo must never produce an unstyled (or
+ * zero-sized) avatar.
+ *
+ * @param {string} size - One of AVATAR_SIZES (anything else normalizes).
+ * @returns {string} The size actually applied (already normalized), so the
+ *          caller can keep the shared `avatarSize` global in step.
+ */
+function applyAvatarSize(size) {
+    const normalized = normalizeAvatarSize(size);
+    document.body.dataset.avatarSize = normalized;
+    return normalized;
+}
+
+/**
  * Why this persona cannot speak on the engine currently connected — or null
  * when nothing blocks its voice.
  *

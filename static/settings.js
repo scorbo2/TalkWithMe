@@ -432,6 +432,10 @@ async function submitSettings(e) {
             personaNameMentionsEnabled = saved.general.persona_name_mentions;
             maxPersonaReplies = saved.general.max_persona_replies ?? 1;
             maxTurnsForContext = saved.general.max_turns_for_context ?? 6;
+            // Re-apply the avatar size from the server's value: this dialog
+            // never sends `general`, so the response is the only authority on
+            // what the other dialog saved.
+            avatarSize = applyAvatarSize(saved.general.avatar_size);
         }
         // Re-check service health to update UI availability after settings change
         await checkTTSHealth();

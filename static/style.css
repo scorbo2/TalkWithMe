@@ -29,6 +29,14 @@
     --sidebar-width: 310px;
     --topbar-height: 52px;
     --radius: 12px;
+    /* Chat-bubble avatar — "medium", the size this UI shipped with before
+       General settings → Avatar Size existed (docs/feature_avatar_size.md).
+       Keeping it as the root default is what makes "medium" mean "exactly
+       what it was yesterday": the token is always defined, and no
+       data-avatar-size rule has to restate it. */
+    --bubble-avatar-size: 64px;
+    --bubble-avatar-font: 1.5rem;
+    --bubble-avatar-gap: 12px;
 }
 
 body[data-theme="light"] {
@@ -476,18 +484,46 @@ html, body {
 .message-row.assistant {
     align-self: flex-start;
     align-items: flex-start; /* Top-align avatar with bubble, not bottom */
-    gap: 12px;               /* Wider gap to match the larger avatar */
+    gap: var(--bubble-avatar-gap); /* Keeps pace with the avatar it sits next to */
+}
+
+/* --------------------------------------------------------------------------
+   Chat-bubble avatar size (General settings → Avatar Size)
+
+   applyAvatarSize() in utils.js writes body[data-avatar-size] from the saved
+   general.avatar_size. The names are the contract: AVATAR_SIZES in
+   app/config.py, the <select> in templates/index.html and the rules below are
+   cross-checked by tests/test_avatar_size.js. Only the bubble avatar scales —
+   user rows have no avatar at all, and the sidebar / picker / editor bubbles
+   keep their own fixed sizes (a compact list is a list, not a reply).
+   -------------------------------------------------------------------------- */
+body[data-avatar-size="small"] {
+    --bubble-avatar-size: 44px;
+    --bubble-avatar-font: 1.05rem;
+    --bubble-avatar-gap: 8px;
+}
+
+body[data-avatar-size="large"] {
+    --bubble-avatar-size: 96px;
+    --bubble-avatar-font: 2.25rem;
+    --bubble-avatar-gap: 16px;
+}
+
+body[data-avatar-size="x-large"] {
+    --bubble-avatar-size: 128px;
+    --bubble-avatar-font: 3rem;
+    --bubble-avatar-gap: 20px;
 }
 
 .bubble-avatar {
-    width: 64px;
-    height: 64px;
+    width: var(--bubble-avatar-size);
+    height: var(--bubble-avatar-size);
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     font-weight: 700;
-    font-size: 1.5rem;
+    font-size: var(--bubble-avatar-font);
     color: #fff;
     flex-shrink: 0;
     overflow: hidden;
