@@ -176,7 +176,7 @@ the regression testable at all.
 | `static/style.css` | `.message-actions` flex row + `align-self` rules moved from the buttons; copy/delete share one rule set; copy button gets `min-width` so the ✅ swap does not twitch the row (~30 LOC). |
 | `tests/test_copy_button.js` | New plain-Node suite (19 tests): the action-row layout, all four render paths, copied payload, feedback + revert, insecure-origin fallback, the `navigator.clipboard` grep guard, the audio-container insertion contract, and a sanity check that the stub itself honours the `insertBefore` contract (`node, null` appends; a non-child reference throws). |
 | `README.md` | Feature bullet, a "Copying a message" section, release-history line. |
-| `AGENTS.md` | Test-coverage entry + "changes to the message action buttons require `node tests/test_copy_button.js`" rule; `chat.js`/`utils.js` row updates. |
+| `AGENTS.md` | Test-coverage entry + "changes to the message action buttons require `node tests/test_copy_button.js`" rule; `chat.js`/`utils.js` row updates. *(Convention has since changed: the coverage entry now lives in `docs/testing.md`, and `AGENTS.md` carries only the required-suite row plus the rule summary that links here.)* |
 
 ## Development plan (as executed)
 

@@ -108,3 +108,29 @@ response, using a fully agentic loop in the backend.
 | `README.md` | Document new MCP feature (include example `settings.yaml` mcp entry) |
 | `AGENTS.md` | Add or update information in this file as needed |
 
+---
+
+## Addendum: what actually shipped (access control, built-ins, mid-stream failures)
+
+`app/services/mcp_client.py` speaks MCP (JSON-RPC 2.0 over the Streamable HTTP transport, protocol version 2025-03-26) with a *stateless, per-call* session — `initialize` runs on every discovery/call, no persistent sessions. `app/services/tool_registry.py` caches the discovered tools once at startup (called from `app/main.py` lifespan) and maps tool name → server; duplicate tool names across servers: first listed server wins. The cache is not refreshed by `reload_all()` — `mcp:` changes need a full restart. The `mcp:` section of `settings.yaml` is **yaml-only** (no UI, no API field) — `update_settings` in `app/routers/settings.py` copies it over from the current cache, otherwise a UI settings save would wipe it. **Per-persona access control (issue #138)**: `MCPServerConfig.allowed_personas` (empty = open to all, backward compatible; a bare `allowed_personas:` YAML key parses as `None` and is coerced to `[]` by a before-validator, so it means "open to all" rather than crashing startup) restricts which personas may use a server's tools. `tool_registry.get_all_tools(persona_name)` filters the cache per persona (the chat router passes the responding persona's name; the unfiltered form is still used for startup logging), and `stream_chat_with_tools()` re-checks `server.allows(persona.name)` at dispatch — a hallucinated call to a tool owned by a server the persona is excluded from is refused locally with an `Error:` result, never executed. The lifespan warns at startup when an allow-list names a persona that doesn't exist (a typo would otherwise silently starve the server). Personas with `allow_tool_calls` run `stream_chat_with_tools()` in `app/services/llm.py` (agentic loop; the final round is sent without `tools` to force a text answer). Tool rounds are local to the loop — they are NOT persisted to the chat history. **Mid-stream server failures**: some servers (observed: llama.cpp, when the model's output fails its tool-call parser grammar) emit an in-band `{"error": {...}}` SSE data line — valid JSON with no `choices`, HTTP still 200. `_iter_completion_chunks()` logs it as `LLM server error mid-stream: <error object>` (not a cryptic `KeyError: 'choices'`); a request that ends with no content, no tool calls, and no `finish_reason` (i.e. aborted) is re-sent **once** — in `stream_chat` and per-round in `stream_chat_with_tools` — never after anything was already streamed (that would duplicate tokens), and never more than once (no retry storms). If the retry aborts as well, `LLMStreamAborted` (in `app/services/llm.py`) is raised — the chat router turns it into a visible `error` SSE event and skips persistence, so a double abort can never surface as a silently persisted empty reply. MCP server URLs are validated at config load (must start with `http://` or `https://`) so a scheme-less typo fails loudly at startup instead of surfacing as per-request connection timeouts.
+
+### Built-in tools
+
+`app/services/builtin.py` registers tools that run *locally* instead of over MCP (currently `add_memory`, which appends to the persona's `memories.txt` under its `memory_size` budget; an exact duplicate — compared after the same normalization the file stores lines under — is a no-op success string, never a second line, and deliberately NOT `Error:`-prefixed, because a failure chip would invite the model to retry; small models such as Llama-3.2-1B repeat the identical call every round until the iteration cap). They are offered on top of the MCP tools to tool-enabled personas, are dispatched before any MCP lookup in `stream_chat_with_tools()`, and never touch the network. Built-in names are **reserved**: `load_tools()` silently skips (with a warning) any MCP server advertising a built-in name. Availability is per persona (`memory_size > 0`) and gated by `general.enable_persona_memories` — see **Persona memories** in Chat flow.
+
+### Notes for future changes
+
+- The tool cache is **not** refreshed by `reload_all()`: an `mcp:` section change needs a
+  full app restart.
+- `mcp:` is **yaml-only** (no UI, no API field). `update_settings` in
+  `app/routers/settings.py` copies it over from the current cache — otherwise a UI settings
+  save would wipe it.
+- The lifespan **warns** at startup when an allow-list names a persona that does not exist
+  (a typo would otherwise silently starve the server).
+- MCP server URLs are validated at config load (must start with `http://` or `https://`) so
+  a scheme-less typo fails loudly at startup instead of surfacing as per-request timeouts.
+- Built-in names are **reserved**: `load_tools()` skips (with a warning) any MCP server
+  advertising one.
+
+Tests: `tests/test_mcp_client.py`, `tests/test_tool_registry.py`, `tests/test_builtin.py`,
+and the tool-loop paths in `tests/test_llm.py`.

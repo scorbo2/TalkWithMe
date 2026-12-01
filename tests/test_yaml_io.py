@@ -340,7 +340,7 @@ def test_yaml_file_paths_are_read_only_through_yaml_io():
 
 def test_yaml_io_helper_names_are_stable_for_the_guards():
     # The guards above talk about yaml_io by name; if the helpers are ever
-    # renamed, the coverage map in AGENTS.md must be updated with them.
+    # renamed, the coverage map in docs/testing.md must be updated with them.
     assert callable(yaml_io.load_yaml_file)
     assert callable(yaml_io.save_yaml_file)
     assert yaml_io.CONFIG_FILE_ENCODING == "utf-8"

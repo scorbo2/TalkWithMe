@@ -96,3 +96,13 @@ after persona B's text response has already begun streaming. Because the audio b
 in audio chunks being assigned to the wrong persona, or not being assigned at all. A heavy refactor was required
 to assure that each incoming audio chunk is mapped back to the correct persona message that generated it.
 
+---
+
+### Addendum: the anti-mimicry note
+
+When the (sliced) history contains other personas' messages, `build_llm_messages()` also appends `_ANTI_MIMICRY_NOTE` to the system prompt: small models (observed: Llama-3.2-1B) otherwise begin their own replies by parroting the `[Name]: ` prefix of the last prefixed message, and the app persists that prefix where it compounds turn after turn. History is optionally capped at the last `general.max_turns_for_context` entries (default 6).
+
+The note is appended by `build_llm_messages()` in `app/session.py` only when the *sliced*
+history (after the `general.max_turns_for_context` cut) actually contains another persona's
+prefixed message — an unconditional note is a prompt that grows for no reason. Locked in by
+`tests/test_session_manager.py`.
