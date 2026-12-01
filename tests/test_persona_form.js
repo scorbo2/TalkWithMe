@@ -59,12 +59,12 @@ function makeFakeElement(id) {
     const listeners = new Map(); // event type -> [listener, ...]
     const classSet = new Set();
     let innerHtml = "";
+    let textContent = "";
     let value = "";
 
     const el = {
         id,
         checked: false,
-        textContent: "",
         files: [],
         style: {},
         dataset: {},
@@ -99,6 +99,20 @@ function makeFakeElement(id) {
         set: (v) => {
             innerHtml = v;
             if (v === "") el.children.length = 0;
+        },
+        enumerable: true,
+    });
+
+    // Real DOM: assigning textContent REPLACES EVERY child node with one text
+    // node. Modelled, because renderPersonaAvatar()'s initial fallback assigns
+    // textContent — with a plain property here, a fix that wiped the bubble's
+    // other children (the sidebar's 🔇 badge) would look like a harmless text
+    // change and every avatar test would stay green while the bug shipped.
+    Object.defineProperty(el, "textContent", {
+        get: () => textContent,
+        set: (v) => {
+            textContent = v;
+            el.children.length = 0;
         },
         enumerable: true,
     });
@@ -198,6 +212,8 @@ function createFormHarness() {
     return {
         sandbox,
         elementById,
+        /** Build a detached fake element (for tests that drive a helper directly). */
+        createElement: (tag) => documentStub.createElement(tag),
         fetchStub,
         /** Evaluate an expression inside the app context (reaches let/const globals). */
         get(expression) {
@@ -608,15 +624,23 @@ test("submitPersonaForm_invalidMemorySize_showsErrorAndSendsNoRequest", async ()
     these cases lock the editor list to the sidebar's behavior.
     ========================================================================== */
 
-/** Persona-summary fixture matching PersonaResponse in app/models.py. */
+/**
+ * Persona-summary fixture matching PersonaResponse in app/models.py.
+ *
+ * The two reference-presence flags are inert for this suite (the editor list
+ * never badges a voice), but they are part of the payload the browser actually
+ * receives, so they are here: tests/test_models.py::TestJsFixtureModelContract
+ * fails if this literal and the model drift apart in either direction.
+ */
 function summaryFixture({ name = "Al", avatarImage = false } = {}) {
     return {
         name,
         description: "A test persona",
         avatar_color: "#123456",
-        allow_tool_calls: false,
         tts_capable: false,
         avatar_image: avatarImage,
+        has_reference_audio: false,
+        has_reference_transcript: false,
     };
 }
 
@@ -666,6 +690,43 @@ test("renderPersonaEditorList_personaWithoutAvatarImage_showsColoredInitialBubbl
     assert.equal(avatar.children.length, 0, "no <img> for a persona without an avatar image");
     assert.equal(avatar.textContent, "A");
     assert.equal(avatar.style.backgroundColor, "#123456");
+});
+
+test("renderPersonaAvatar_brokenImageAlongsideAForeignChild_replacesOnlyItsOwnNode", () => {
+    // GIVEN the shared avatar helper filling a bubble that someone else also
+    // appends into — exactly what the sidebar does when it adds its 🔇 mute
+    // badge to the same .persona-avatar div after this helper returns,
+    const h = createFormHarness();
+    const bubble = h.elementById("avatar-bubble-under-test");
+
+    h.sandbox.renderPersonaAvatar(bubble, {
+        name: "Ada Lovelace",
+        avatar_color: "#123456",
+        avatar_image: true,
+    });
+    const foreign = h.createElement("span");
+    foreign.className = "mute-indicator";
+    bubble.appendChild(foreign);
+    const img = bubble.children.find((c) => c.tagName === "img");
+    assert.ok(img, "GIVEN: the helper appended its own image");
+
+    // WHEN the avatar endpoint 404s behind a stale presence flag,
+    img.onerror();
+
+    // THEN the helper takes back the node it owns and nothing more: the initial
+    // replaces the image, the foreign child stays. The pre-fix shape
+    // (`avatarEl.innerHTML = ""` + textContent) wiped the whole bubble, which
+    // is how a broken avatar silently deleted the sidebar's mute badge.
+    assert.ok(
+        !bubble.children.some((c) => c.tagName === "img"),
+        "the broken image must be gone",
+    );
+    assert.equal(bubble.textContent, "A", "the initial takes its place");
+    assert.deepEqual(
+        bubble.children.map((c) => c.className),
+        ["mute-indicator"],
+        "a child the helper never created is not its to delete",
+    );
 });
 
 test("renderPersonaEditorList_avatarImageFailsToLoad_fallsBackToInitialBubble", async () => {

@@ -47,6 +47,12 @@ function extractApiErrorMessage(errBody, status) {
  * be stale (file deleted behind our back), hence the onerror fallback to
  * the initial.
  *
+ * Contract for callers that append anything else into the same bubble (the
+ * sidebar's 🔇 mute badge does exactly this): this function owns at most ONE
+ * child — its own image or its own initial — and never removes anything it did
+ * not add. See replaceAvatarImageWithInitial() for why that is not something
+ * to "simplify" back into a bulk wipe.
+ *
  * @param {HTMLElement} avatarEl - Round bubble container (gets the persona's
  *        avatar_color as its background, for the initial fallback).
  * @param {object} persona - Persona with `name`, `avatar_color`, `avatar_image`.
@@ -58,15 +64,44 @@ function renderPersonaAvatar(avatarEl, persona) {
         const img = document.createElement("img");
         img.src = `/api/personas/${encodeURIComponent(persona.name)}/avatar`;
         img.alt = persona.name;
-        img.onerror = () => {
-            // Flag said yes, endpoint said no — degrade to the initial.
-            avatarEl.innerHTML = "";
-            avatarEl.textContent = persona.name.charAt(0).toUpperCase();
-        };
+        // Flag said yes, endpoint said no — degrade to the initial.
+        img.onerror = () => replaceAvatarImageWithInitial(avatarEl, img, persona.name);
         avatarEl.appendChild(img);
     } else {
         avatarEl.textContent = persona.name.charAt(0).toUpperCase();
     }
+}
+
+/**
+ * Degrade ONE broken avatar image to the initial bubble — and nothing else.
+ *
+ * The tempting one-liner here is a bulk delete:
+ *
+ *     avatarEl.innerHTML = "";        // wipes the whole bubble
+ *     avatarEl.textContent = initial; // wipes it again, silently
+ *
+ * Both statements remove EVERY child of the bubble, including children this
+ * module never added. The sidebar appends its 🔇 mute badge into the very same
+ * `.persona-avatar` div immediately after renderPersonaAvatar() returns, and a
+ * stale `avatar_image` flag only 404s *after* that append — so the bulk delete
+ * removed the single element explaining why the persona is silent (issue #164
+ * phase 2's entire point), leaving a mute persona quietly denying it was ever
+ * muted.
+ *
+ * So: snapshot the children that are not ours, let `textContent` do the actual
+ * swap (it drops the broken image and leaves the letter, with no markup to
+ * hand-build), then hand every foreign child back in the order it was found.
+ * The badge is absolutely positioned, so coming last is fine.
+ *
+ * @param {HTMLElement} avatarEl - The bubble this function filled earlier.
+ * @param {HTMLElement} brokenImg - The image that failed to load: the only
+ *        node this function is allowed to remove.
+ * @param {string} personaName - Whose initial takes its place.
+ */
+function replaceAvatarImageWithInitial(avatarEl, brokenImg, personaName) {
+    const foreignChildren = Array.from(avatarEl.children).filter((child) => child !== brokenImg);
+    avatarEl.textContent = personaName.charAt(0).toUpperCase();
+    foreignChildren.forEach((child) => avatarEl.appendChild(child));
 }
 
 /**

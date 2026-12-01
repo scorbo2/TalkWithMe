@@ -27,7 +27,11 @@
  *     that repaint must not re-post the room's active personas to the session
  *     (that is applyChatRoomFilter()'s job, not a repaint's);
  *   - the room filter and the remove-button rule survive the repaint, because
- *     both functions derive the visible list from the one helper.
+ *     both functions derive the visible list from the one helper; and
+ *   - the badge SURVIVES a stale `avatar_image` flag: the 🔇 and the avatar
+ *     image are siblings inside the same .persona-avatar bubble, so the avatar
+ *     fallback (renderPersonaAvatar in utils.js) must degrade its own image to
+ *     an initial without deleting anybody else's node.
  *
  * NOTE: this file is intentionally NOT part of the pytest suite (which must
  * run with nothing but Python installed). Run it alongside:
@@ -56,11 +60,11 @@ function makeFakeElement(id) {
     const listeners = new Map();
     const classSet = new Set();
     let innerHtml = "";
+    let textContent = "";
 
     const el = {
         id,
         checked: false,
-        textContent: "",
         title: "",
         value: "",
         files: [],
@@ -88,6 +92,22 @@ function makeFakeElement(id) {
         set: (v) => {
             innerHtml = v;
             if (v === "") el.children.length = 0; // real DOM clears children
+        },
+        enumerable: true,
+    });
+
+    // Real DOM: assigning textContent REPLACES EVERY child node with one text
+    // node. Load-bearing fidelity, not pedantry: the avatar fallback in
+    // renderPersonaAvatar() assigns textContent into the same bubble that holds
+    // the 🔇 badge, so a textContent that merely remembered a string would let
+    // "wipe the bubble" masquerade as "change the letter" and this suite could
+    // never see the badge being deleted (see
+    // renderPersonaList_staleAvatarImageFlag_imageErrorKeepsTheMuteBadge).
+    Object.defineProperty(el, "textContent", {
+        get: () => textContent,
+        set: (v) => {
+            textContent = v;
+            el.children.length = 0;
         },
         enumerable: true,
     });
@@ -191,13 +211,30 @@ function createHarness() {
 
     const badged = () => cards().filter((c) => c.badge).map((c) => c.name);
 
+    /**
+     * The .persona-avatar bubble of the named card — the element that holds
+     * BOTH the avatar image and the 🔇 badge, i.e. the one whose children the
+     * shared avatar helper must not clobber.
+     */
+    function avatarBubble(name) {
+        const card = elementById("persona-list").children.find(
+            (c) => c.className === "persona-card" && c.dataset.name === name,
+        );
+        assert.ok(card, `no rendered .persona-card for ${name}`);
+        const bubble = card.children.find((c) => c.className === "persona-avatar");
+        assert.ok(bubble, `card ${name} has no .persona-avatar child`);
+        return bubble;
+    }
+
     return {
         sandbox,
         elementById,
+        createElement: (tag) => documentStub.createElement(tag),
         fetchStub,
         seed,
         cards,
         badged,
+        avatarBubble,
         run(statement) {
             return vm.runInContext(statement, sandbox);
         },
@@ -208,12 +245,12 @@ function createHarness() {
 }
 
 /** Persona-summary fixtures, shaped like PersonaResponse in app/models.py. */
-function personaSummary(name, { clip = true, transcript = true } = {}) {
+function personaSummary(name, { clip = true, transcript = true, avatarImage = false } = {}) {
     return {
         name,
         description: "",
         avatar_color: "#888888",
-        avatar_image: false,
+        avatar_image: avatarImage,
         tts_capable: clip,
         has_reference_audio: clip,
         has_reference_transcript: transcript,
@@ -314,6 +351,57 @@ test("renderPersonaList_engineRequiresTranscript_alsoBadgesThePersonaWithNoTrans
     h.run("renderPersonaList()");
 
     assert.deepEqual(h.badged(), ["Alex", "Bob"]);
+});
+
+test("renderPersonaList_staleAvatarImageFlag_imageErrorKeepsTheMuteBadge", () => {
+    // GIVEN a persona whose summary flags an avatar image AND whose voice the
+    // connected engine cannot serve, so its bubble holds an <img> plus the 🔇
+    // badge as siblings,
+    const h = createHarness();
+    h.seed({
+        personas: [personaSummary("Bob", { transcript: false, avatarImage: true })],
+        engineRequiresTranscript: true,
+    });
+    h.run("renderPersonaList()");
+
+    const bubble = h.avatarBubble("Bob");
+    const img = bubble.children.find((c) => c.tagName === "img");
+    assert.ok(img, "a flagged avatar renders as an image");
+    assert.ok(h.cards()[0].badge, "the badge is in the bubble before the image errors");
+
+    // WHEN the avatar endpoint 404s behind the stale presence flag. In a real
+    // browser this is ALWAYS after the badge was appended — the image load is
+    // async and the badge is not — which is what makes the ordering a bug
+    // rather than a coincidence,
+    img.onerror();
+
+    // THEN the bubble degrades to the initial and KEEPS the badge: that badge
+    // (and its tooltip) is the only thing telling the user why this persona is
+    // silent, and a broken avatar image has nothing to say about it.
+    assert.ok(
+        !bubble.children.some((c) => c.tagName === "img"),
+        "the broken image must still be removed",
+    );
+    assert.equal(bubble.textContent, "B", "the initial takes its place");
+    const badge = h.cards()[0].badge;
+    assert.ok(badge, "a failed avatar image must not delete the 🔇 badge");
+    assert.ok(badge.title.includes("transcript"), `badge lost its advice: ${badge.title}`);
+});
+
+test("harness_textContentAssignment_replacesEveryChildNode_theWayTheRealDomDoes", () => {
+    // Self-check for the stub above: the badge test is only meaningful while
+    // assigning textContent really does clear element children. Give that up
+    // and a bulk wipe of the bubble would read as a harmless text change here,
+    // and the suite would bless the bug it exists to catch.
+    const h = createHarness();
+    const bubble = h.elementById("self-check-bubble");
+    bubble.appendChild(h.createElement("img"));
+    bubble.appendChild(h.createElement("span"));
+
+    bubble.textContent = "A";
+
+    assert.deepEqual(bubble.children, [], "textContent must replace child elements");
+    assert.equal(bubble.textContent, "A");
 });
 
 test("renderPersonaList_badgeTooltip_namesThePersonaAndWhichHalfToFix", () => {

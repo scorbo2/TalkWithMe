@@ -50,18 +50,21 @@ const APP_SCRIPTS = ["utils.js", "state.js", "chatrooms.js"];
 /**
  * Minimal stand-in for an HTMLElement. Implements only what the picker
  * rendering touches: classList, event listeners, appendChild/children,
- * dataset, and an innerHTML setter that clears children on "" (like the
- * real DOM).
+ * dataset, an innerHTML setter that clears children on "", and a textContent
+ * setter that replaces them — both like the real DOM, and the second one is
+ * load-bearing: renderPersonaAvatar()'s initial fallback assigns textContent
+ * into the avatar bubble, so a stub that treated it as plain text would let a
+ * bulk wipe of that bubble (children and all) pass for a cosmetic change.
  */
 function makeFakeElement(id) {
     const listeners = new Map(); // event type -> [listener, ...]
     const classSet = new Set();
     let innerHtml = "";
+    let textContent = "";
 
     const el = {
         id,
         checked: false,
-        textContent: "",
         style: {},
         dataset: {},
         children: [],
@@ -85,6 +88,16 @@ function makeFakeElement(id) {
         set: (v) => {
             innerHtml = v;
             if (v === "") el.children.length = 0;
+        },
+        enumerable: true,
+    });
+
+    Object.defineProperty(el, "textContent", {
+        get: () => textContent,
+        // Real DOM replaces every child node with a single text node.
+        set: (v) => {
+            textContent = v;
+            el.children.length = 0;
         },
         enumerable: true,
     });
@@ -159,15 +172,24 @@ function createPickerHarness() {
     Test helpers
     ========================================================================== */
 
-/** Persona-summary fixture matching PersonaResponse in app/models.py. */
+/**
+ * Persona-summary fixture matching PersonaResponse in app/models.py.
+ *
+ * The two reference-presence flags are inert for this suite (the picker never
+ * badges a voice — it only filters and draws bubbles), but they are part of the
+ * payload the browser really receives, so they are here:
+ * tests/test_models.py::TestJsFixtureModelContract fails if this literal and
+ * the model drift apart in either direction.
+ */
 function summaryFixture({ name = "Al", avatarImage = false } = {}) {
     return {
         name,
         description: "A test persona",
         avatar_color: "#123456",
-        allow_tool_calls: false,
         tts_capable: false,
         avatar_image: avatarImage,
+        has_reference_audio: false,
+        has_reference_transcript: false,
     };
 }
 

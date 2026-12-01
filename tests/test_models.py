@@ -1,9 +1,13 @@
 """Tests for app/models.py — API request/response model validation."""
 
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from app import config as app_config
+from app import models as app_models
 from app.models import (
     AssignPersonasRequest,
     AudioUploadRequest,
@@ -337,3 +341,187 @@ class TestTTSSettingsModels:
             enabled=False, base_url=None, timeout=30.0,
             streaming=False,
         ).parameters == {}
+
+
+# ---------------------------------------------------------------------------
+# The Node suites' fixtures vs. the models they claim to be
+# ---------------------------------------------------------------------------
+#
+# Several plain-Node suites hand-build JSON payloads to stand in for API
+# responses, and say so in a comment ("... matching PersonaResponse in
+# app/models.py"). Those claims rot: PersonaResponse grew has_reference_audio /
+# has_reference_transcript for issue #164 and every fixture stayed behind, and
+# two of them carried an allow_tool_calls the summary endpoint never sends. A
+# fixture that lies about the payload is worse than a thin one — the next test
+# written against it reads a field the browser will never receive.
+#
+# So the claims are checked instead of remembered. Nothing here names a fixture,
+# a file, or a field: the fixtures announce themselves by their own docstring,
+# and the field list comes from the live model.
+
+_TESTS_DIR = Path(__file__).resolve().parent
+
+#: A JSDoc comment naming an app/models.py class, glued to the function whose
+#: single `return { ... }` literal is the fixture it describes.
+_FIXTURE_CLAIM_RE = re.compile(
+    r"/\*\*(?P<claim>(?:(?!\*/)[\s\S])*?)\*/\s*"
+    r"function\s+(?P<name>\w+)\s*\([^)]*\)\s*\{\s*"
+    r"return\s*\{(?P<body>[\s\S]*?)\};?\s*\}"
+)
+
+#: Both word orders in the wild: "... matching PersonaResponse in
+#: app/models.py" and "... (app/models.py SettingsResponse)".
+_MODEL_NAME_RES = (
+    re.compile(r"(\w+)\s+in\s+app/models\.py"),
+    re.compile(r"app/models\.py\s+(\w+)"),
+)
+
+def _claimed_model(claim: str):
+    """The app/models.py class a docstring names, or None for other comments."""
+    for pattern in _MODEL_NAME_RES:
+        match = pattern.search(claim)
+        if match:
+            return match.group(1)
+    return None
+
+
+_ENTRY_HEAD_RE = re.compile(r'''^("?)([A-Za-z_$][\w$]*)\1\s*(:?)''')
+
+
+def _top_level_entries(literal_body: str) -> list:
+    """The object literal's body split between its TOP-LEVEL entries only.
+
+    Commas and braces inside string literals are invisible to the split: a
+    persona's ``system_prompt`` is "You are Al, a test persona.", and a naive
+    comma split turned "a test persona." into a second entry — and its leading
+    word into a phantom field the model was then blamed for lacking.
+    """
+    entries = []
+    current = []
+    depth = 0
+    quote = None
+    escaped = False
+    for char in literal_body:
+        if quote:
+            current.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'":
+            quote = char
+            current.append(char)
+            continue
+        if char in "{[(":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        if char == "," and depth == 0:
+            entries.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    entries.append("".join(current))
+    return entries
+
+
+def _top_level_keys(literal_body: str) -> list:
+    """Keys of an object literal body, ignoring anything nested inside them.
+
+    Entry-splitting rather than a flat ``word:`` scan, for two reasons: the
+    settings fixture nests four whole models (a flat scan would report their
+    inner fields as top-level ones), and the persona fixtures use ES6 shorthand
+    (``name,`` — no colon at all), which a ``word:`` scan would not see and
+    would therefore forgive if a fixture dropped the field outright.
+
+    A spread entry (``...overrides``) contributes no key: its shape is whatever
+    the caller passed, and the fixture's own literal is what makes the claim.
+    """
+    keys = []
+    for entry in _top_level_entries(literal_body):
+        text = entry.strip()
+        if not text or text.startswith("..."):
+            continue
+        head = _ENTRY_HEAD_RE.match(text)
+        if not head:
+            continue
+        # ``key: value`` is a key; a bare ``key`` is shorthand for key: key.
+        # Either way the name is what the model must declare.
+        keys.append(head.group(2))
+    return keys
+
+
+def _js_fixture_claims() -> list:
+    """[(file, fixture function, claimed model, top-level keys)] over tests/*.js."""
+    claims = []
+    for js_file in sorted(_TESTS_DIR.glob("test_*.js")):
+        source = js_file.read_text(encoding="utf-8")
+        for match in _FIXTURE_CLAIM_RE.finditer(source):
+            model_name = _claimed_model(match.group("claim"))
+            if not model_name:
+                continue
+            claims.append(
+                {
+                    "file": js_file.name,
+                    "fixture": match.group("name"),
+                    "model": model_name,
+                    "keys": _top_level_keys(match.group("body")),
+                }
+            )
+    return claims
+
+
+_JS_FIXTURE_CLAIMS = _js_fixture_claims()
+
+
+def _claim_params():
+    return [
+        pytest.param(claim, id=f"{claim['file']}::{claim['fixture']}")
+        for claim in _JS_FIXTURE_CLAIMS
+    ]
+
+
+class TestJsFixtureModelContract:
+    """A Node fixture that claims a response model must actually match it."""
+
+    def test_the_scraper_found_every_file_that_claims_a_model_shape(self):
+        # Vacuity fence: a fixture whose comment drifts into a shape this
+        # scraper no longer recognises would simply vanish from the list below
+        # and the suite would go green around it. Any file still claiming a
+        # model shape in a comment must therefore be represented here.
+        claiming_files = set()
+        fixture_files = {claim["file"] for claim in _JS_FIXTURE_CLAIMS}
+        for js_file in sorted(_TESTS_DIR.glob("test_*.js")):
+            if "app/models.py" in js_file.read_text(encoding="utf-8"):
+                claiming_files.add(js_file.name)
+        unrecognised = claiming_files - fixture_files
+        assert not unrecognised, (
+            f"{sorted(unrecognised)} mention app/models.py but yielded no "
+            "scraped fixture — the docstring format changed and this contract "
+            "is now silently skipping them"
+        )
+
+    @pytest.mark.parametrize("claim", _claim_params())
+    def test_js_fixture_keys_match_the_model_they_claim(self, claim):
+        model = getattr(app_models, claim["model"], None)
+        assert model is not None, (
+            f"{claim['file']}::{claim['fixture']} claims {claim['model']}, "
+            "which app/models.py no longer defines"
+        )
+        assert set(model.model_fields), (
+            f"{claim['model']} has no fields — nothing to compare against"
+        )
+
+        # Given the fixture's own top-level keys and the model's fields,
+        # THEN neither may hold a name the other does not: a missing key is a
+        # fixture that never saw a new field, an extra one is a payload the
+        # server would never send (and that a test could still read).
+        assert set(claim["keys"]) == set(model.model_fields), (
+            f"{claim['file']}::{claim['fixture']} is not a "
+            f"{claim['model']} payload — "
+            f"missing from the fixture: {sorted(set(model.model_fields) - set(claim['keys']))}, "
+            f"not in the model: {sorted(set(claim['keys']) - set(model.model_fields))}"
+        )
