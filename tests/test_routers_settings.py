@@ -15,6 +15,8 @@ engine switch is never bricked by a stale doc.
 
 import logging
 
+import pytest
+
 from app.config import MCPConfig, MCPServerConfig
 from tests.factories import make_capabilities_doc, make_mcp_server, make_settings
 
@@ -79,6 +81,9 @@ class TestGetSettings:
             "show_tool_calls": True,
             "enable_persona_memories": True,
             "global_system_prompt": "",
+            # Display-only, but part of the contract: the modal's <select>
+            # is populated from here.
+            "avatar_size": "medium",
         }
 
 
@@ -113,6 +118,7 @@ class TestUpdateSettings:
         current.general.show_tool_calls = True
         current.general.enable_persona_memories = False  # non-default: preserved?
         current.general.global_system_prompt = "No markdown, plain text only."  # non-default: preserved?
+        current.general.avatar_size = "large"  # non-default: preserved?
         monkeypatch.setattr(app_config, "_settings_cache", current)
 
         resp = client.put("/api/settings", json=base_update(
@@ -126,6 +132,7 @@ class TestUpdateSettings:
             "show_tool_calls": False,         # updated
             "enable_persona_memories": False, # preserved
             "global_system_prompt": "No markdown, plain text only.",  # preserved
+            "avatar_size": "large",           # preserved
         }
 
     def test_missing_general_section_preserves_everything(self, client, monkeypatch):
@@ -138,6 +145,7 @@ class TestUpdateSettings:
         current.general.show_tool_calls = False
         current.general.enable_persona_memories = False  # must not reset to True
         current.general.global_system_prompt = "Plain text only."  # must not reset to ""
+        current.general.avatar_size = "small"  # must not reset to "medium"
         monkeypatch.setattr(app_config, "_settings_cache", current)
 
         payload = base_update()
@@ -153,6 +161,7 @@ class TestUpdateSettings:
             "show_tool_calls": False,
             "enable_persona_memories": False,
             "global_system_prompt": "Plain text only.",
+            "avatar_size": "small",
         }
 
     def test_enable_persona_memories_round_trip(self, client):
@@ -213,6 +222,57 @@ class TestUpdateSettings:
         resp = client.put("/api/settings", json=base_update(
             general={"max_persona_replies": 99}))
         assert resp.status_code == 422
+
+    @pytest.mark.parametrize("size", list(app_config.AVATAR_SIZES))
+    def test_avatar_size_round_trip_persists_to_yaml(self, client, size):
+        """General settings dialog → a chosen size: the save must answer that
+        size and the re-read (i.e. the next page load) must still answer it.
+
+        Parametrized over AVATAR_SIZES rather than pinned to one name: a size
+        the modal can pick must survive the whole HTTP path, so a newly added
+        name is covered here the moment it is added to the config list."""
+        resp = client.put("/api/settings", json=base_update(
+            general={"avatar_size": size}))
+        assert resp.status_code == 200
+        assert resp.json()["general"]["avatar_size"] == size
+
+        assert client.get("/api/settings").json()["general"]["avatar_size"] == size
+
+    @pytest.mark.parametrize("value", ["huge", "Medium", "", 0, ["large"]])
+    def test_avatar_size_outside_the_known_names_rejected_422(self, client, value):
+        """The frontend's <select> can only produce a known name, so anything
+        else is a hand-built request. Storing a name the stylesheet has no
+        rule for would show up as an avatar rendered at the default size with
+        no explanation anywhere — reject it at the model instead."""
+        resp = client.put("/api/settings", json=base_update(
+            general={"avatar_size": value}))
+        assert resp.status_code == 422
+
+    def test_explicit_null_avatar_size_keeps_the_current_size(self, client, monkeypatch):
+        # null is the partial-update sentinel (absent key), not a request to
+        # store "no size" — GeneralConfig would reject that outright.
+        current = make_settings()
+        current.general.avatar_size = "large"
+        monkeypatch.setattr(app_config, "_settings_cache", current)
+
+        resp = client.put("/api/settings", json=base_update(
+            general={"avatar_size": None}))
+
+        assert resp.status_code == 200
+        assert resp.json()["general"]["avatar_size"] == "large"
+
+    def test_avatar_size_rejected_save_leaves_current_value_untouched(self, client, monkeypatch):
+        # A rejected PUT must not half-apply: the cached config keeps its size
+        # and nothing is written to settings.yaml.
+        current = make_settings()
+        current.general.avatar_size = "small"
+        monkeypatch.setattr(app_config, "_settings_cache", current)
+
+        resp = client.put("/api/settings", json=base_update(
+            general={"avatar_size": "enormous"}))
+
+        assert resp.status_code == 422
+        assert app_config.get_settings().general.avatar_size == "small"
 
     def test_llm_temperature_out_of_bounds_rejected(self, client):
         resp = client.put("/api/settings", json=base_update(
@@ -488,3 +548,63 @@ class TestApiKeyIsolation:
         # THEN no cleartext warning is logged:
         assert resp.status_code == 200
         assert "cleartext" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Non-ASCII values (issue #166: settings.yaml must always be UTF-8)
+# ---------------------------------------------------------------------------
+
+# The Global prompt is free text, so a user may well put an emoji or a CJK
+# phrase in it. save_settings() serializes with allow_unicode=True, i.e. the
+# characters go to disk raw — which used to blow up on a Windows box (the ANSI
+# codepage has no such characters), AFTER open(..., "w") had already truncated
+# settings.yaml. Latin-1-range values were worse: no error, just mojibake.
+NON_ASCII_PROMPT = "No markdown \U0001f643 \u4f50\u85e4 caf\u00e9"
+
+
+class TestNonAsciiSettingsSave:
+    def test_save_with_non_ascii_global_prompt_succeeds_and_rereads(self, client):
+        # WHEN the General dialog saves an emoji/CJK prompt,
+        resp = client.put("/api/settings", json=base_update(
+            general={"global_system_prompt": NON_ASCII_PROMPT}))
+
+        # THEN the save succeeds and the value is still exact afterwards
+        # (pre-fix: HTTP 500 on Windows, and a half-written settings.yaml):
+        assert resp.status_code == 200
+        assert resp.json()["general"]["global_system_prompt"] == NON_ASCII_PROMPT
+        assert (
+            client.get("/api/settings").json()["general"]["global_system_prompt"]
+            == NON_ASCII_PROMPT
+        )
+
+    def test_save_with_non_ascii_global_prompt_writes_raw_utf8_bytes(self, client, tmp_path, ansi_codepage_io_default):
+        # GIVEN a Windows-style default text encoding:
+        # WHEN the same save happens,
+        assert client.put("/api/settings", json=base_update(
+            general={"global_system_prompt": NON_ASCII_PROMPT})).status_code == 200
+
+        # THEN settings.yaml on disk is raw UTF-8 — no \u escape sequences, no
+        # codepage translation, and no .tmp left behind by a failed write:
+        saved = (tmp_path / "settings.yaml").read_bytes()
+        saved.decode("utf-8")  # raises if the file is not valid UTF-8
+        assert "\U0001f643".encode("utf-8") in saved
+        assert "\u4f50\u85e4".encode("utf-8") in saved
+        assert "caf\u00e9".encode("utf-8") in saved
+        assert b"\\u" not in saved
+        assert list(tmp_path.glob("*.tmp")) == []
+
+    def test_save_with_non_ascii_mcp_server_names_writes_utf8(self, client, monkeypatch, tmp_path, ansi_codepage_io_default):
+        """The mcp: section is yaml-only but is copied over verbatim on every
+        settings save (a UI save must not wipe it) — so a non-ASCII server name
+        or URL travels through the same write."""
+        monkeypatch.setattr(app_config, "_settings_cache", make_settings(
+            mcp=MCPConfig(servers=[make_mcp_server(
+                name="Nachttisch \u4f50\u85e4", url="http://mcp.local:9001")])))
+
+        resp = client.put("/api/settings", json=base_update())
+        assert resp.status_code == 200
+
+        saved = (tmp_path / "settings.yaml").read_bytes()
+        assert "Nachttisch \u4f50\u85e4".encode("utf-8") in saved
+        servers = app_config.load_settings(tmp_path / "settings.yaml").mcp.servers
+        assert servers[0].name == "Nachttisch \u4f50\u85e4"

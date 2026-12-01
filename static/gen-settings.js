@@ -23,9 +23,9 @@ document.getElementById("gen-settings-btn-close").addEventListener("click", clos
 document.getElementById("gen-settings-btn-cancel").addEventListener("click", closeGenSettings);
 genSettingsForm.addEventListener("submit", submitGenSettings);
 
-genSettingsOverlay.addEventListener("click", (e) => {
-    if (e.target === genSettingsOverlay) closeGenSettings();
-});
+// Close on a genuine backdrop click (press + release on the backdrop,
+// see installBackdropClose() in utils.js).
+installBackdropClose(genSettingsOverlay, closeGenSettings);
 
 /* ==========================================================================
    Modal lifecycle
@@ -64,6 +64,10 @@ async function loadGenSettingsIntoForm() {
         gsfShowToolCalls.checked = data.general.show_tool_calls ?? true;
         gsfEnablePersonaMemories.checked = data.general.enable_persona_memories ?? true;
         gsfGlobalSystemPrompt.value = data.general.global_system_prompt ?? "";
+        // A value the stylesheet has no rule for (older server, hand-edited
+        // yaml) must not leave the select showing nothing — or, worse, save
+        // that garbage straight back to settings.yaml.
+        gsfAvatarSize.value = normalizeAvatarSize(data.general.avatar_size);
         return true;
     } catch (err) {
         console.error("Failed to load settings:", err);
@@ -120,6 +124,7 @@ async function submitGenSettings(e) {
             // update, so an omitted field would keep the old value and a
             // cleared textarea could never actually clear the prompt.
             global_system_prompt: gsfGlobalSystemPrompt.value,
+            avatar_size: normalizeAvatarSize(gsfAvatarSize.value),
         },
     };
 
@@ -140,6 +145,9 @@ async function submitGenSettings(e) {
         personaNameMentionsEnabled = gsfPersonaNameMentions.checked;
         maxPersonaReplies = maxReplies;
         maxTurnsForContext = maxTurns;
+        // The size repaints live — no reload, and persisted history renders
+        // with it too, because the stylesheet reads the body attribute.
+        avatarSize = applyAvatarSize(gsfAvatarSize.value);
 
         closeGenSettings();
     } catch (err) {

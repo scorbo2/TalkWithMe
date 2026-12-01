@@ -4,7 +4,13 @@ from typing import Any, Dict, List, Optional, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.config import DEFAULT_MEMORY_SIZE, MAX_MEMORY_SIZE, MAX_PERSONA_REPLIES, is_valid_room_name
+from app.config import (
+    AvatarSize,
+    DEFAULT_MEMORY_SIZE,
+    MAX_MEMORY_SIZE,
+    MAX_PERSONA_REPLIES,
+    is_valid_room_name,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +88,14 @@ class PersonaResponse(BaseModel):
     # GET /api/personas/{name}/avatar).
     avatar_image: bool = False
     tts_capable: bool = False
+    # Two separate presence flags so the UI can tell "this persona has no voice"
+    # apart from "this persona's voice is unusable on the engine currently
+    # connected" (issue #164, phase 2). tts_capable stays the chat-path gate —
+    # the persona axis alone — while these two exist for display, which is the
+    # only place the persona and engine axes may be combined. Presence only:
+    # paths never leave the server.
+    has_reference_audio: bool = False
+    has_reference_transcript: bool = False
 
 
 class PersonaDetailResponse(BaseModel):
@@ -162,6 +176,19 @@ class TTSHealthResponse(BaseModel):
         default=None,
         description="Server type reported by the TTS server's /health endpoint (e.g. dots.tts)",
     )
+    reference_text_required: bool = Field(
+        default=False,
+        description=(
+            "True when the CONNECTED ENGINE's capabilities document proves it "
+            "demands a transcript of the persona's reference clip. An "
+            "engine-axis fact, reported here (never on the persona) because a "
+            "persona outlives whichever engine is configured. False also means "
+            "'not known' — no capabilities document reachable, or TTS inactive. "
+            "This route deliberately fetches (and warms the cache) so the value "
+            "is not stale right after a settings save cleared the slot; the "
+            "synthesis path, which runs once per sentence, still never fetches."
+        ),
+    )
 
 
 class STTHealthResponse(BaseModel):
@@ -228,6 +255,11 @@ class GeneralSettingsRequest(BaseModel):
     # string) overrides it. This is what lets the General settings dialog
     # clear the prompt by saving a blank textarea.
     global_system_prompt: Optional[str] = None
+    # Display-only chat-bubble avatar size (docs/feature_avatar_size.md).
+    # Strict on purpose: the frontend's <select> can only produce a known
+    # name, so anything else is a hand-built request or a stale client, and a
+    # 422 beats silently storing a value the stylesheet has no rule for.
+    avatar_size: Optional[AvatarSize] = None
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -270,6 +302,16 @@ class GeneralSettingsResponse(BaseModel):
     show_tool_calls: bool
     enable_persona_memories: bool
     global_system_prompt: str
+    # The same AvatarSize alias GeneralSettingsRequest uses, so this closed set
+    # stays one fact in one place and the published schema of GET /api/settings
+    # describes the four names the app can actually hold rather than "any
+    # string". This strictness documents, it does not defend: the value arrives
+    # from a validated GeneralConfig (whose before-validator normalises
+    # hand-edited yaml at load), so nothing reachable can violate it. The
+    # enforcing layer is the frontend's normalizeAvatarSize(), which is the one
+    # that meets strangers — a browser pointed at an older or newer server gets
+    # no enum here at all.
+    avatar_size: AvatarSize
 
 
 class SettingsResponse(BaseModel):

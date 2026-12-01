@@ -13,10 +13,13 @@ the two stock example personas when no Personas directory exists yet.
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+# All YAML file I/O goes through yaml_io (UTF-8 pinned + atomic writes) — see
+# app/services/yaml_io.py for why a bare open() here broke Windows.
+from app.services import yaml_io
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,35 @@ MAX_PERSONA_REPLIES = 12
 here and by GeneralSettingsRequest in models.py, so a future cap change is
 a one-line job (the old hard-coded 4 lived in both models plus the
 frontend, and all four had to move in lockstep)."""
+
+# Chat-bubble avatar size (docs/feature_avatar_size.md). The names are the
+# whole contract: they are the API value, the `body[data-avatar-size=...]`
+# selector in static/style.css, and the <select> options in the General
+# settings modal. Deliberately symbolic (no pixel numbers here) — the pixels
+# belong to the stylesheet, which is the only place that knows what a
+# "large" avatar actually measures.
+AVATAR_SIZE_SMALL = "small"
+AVATAR_SIZE_MEDIUM = "medium"
+AVATAR_SIZE_LARGE = "large"
+AVATAR_SIZE_X_LARGE = "x-large"
+AVATAR_SIZES = (
+    AVATAR_SIZE_SMALL,
+    AVATAR_SIZE_MEDIUM,
+    AVATAR_SIZE_LARGE,
+    AVATAR_SIZE_X_LARGE,
+)
+DEFAULT_AVATAR_SIZE = AVATAR_SIZE_MEDIUM
+"""The size the UI shipped with before the option existed, so a settings.yaml
+that never mentions `avatar_size` (i.e. every existing install) renders
+exactly the bubbles it rendered yesterday."""
+
+AvatarSize = Literal[
+    AVATAR_SIZE_SMALL,
+    AVATAR_SIZE_MEDIUM,
+    AVATAR_SIZE_LARGE,
+    AVATAR_SIZE_X_LARGE,
+]
+"""The allowed set as a type, so models.py never re-types the tuple."""
 
 
 # ---------------------------------------------------------------------------
@@ -198,6 +230,11 @@ class GeneralConfig(BaseModel):
     # restart, because the directory is resolved at startup and by the
     # persona router from this cache.
     personas_directory: Optional[str] = None
+    # Display-only: how big the persona bubble avatar is in the chat panel
+    # (docs/feature_avatar_size.md). Read by the frontend only — no LLM, TTS
+    # or persistence effect. _coerce_hand_edited_yaml normalises anything
+    # else to DEFAULT_AVATAR_SIZE, so this field can never hold garbage.
+    avatar_size: AvatarSize = DEFAULT_AVATAR_SIZE
 
     @model_validator(mode="before")
     @classmethod
@@ -216,6 +253,11 @@ class GeneralConfig(BaseModel):
         what is just an empty value. Coerce null -> "" (same as omitting the
         key); no warning, because an intentionally-cleared field would log on
         every startup.
+
+        avatar_size has no "empty means off" reading, so a bare key, a typo
+        ("Avatar_Size", "big") or a non-string is a typo full stop: warn and
+        fall back to the historical size. The Literal type alone would abort
+        startup over a cosmetic display preference.
         """
         if not isinstance(data, dict):
             return data
@@ -230,6 +272,13 @@ class GeneralConfig(BaseModel):
                 data = {**data, "enable_persona_memories": True}
         if "global_system_prompt" in data and data["global_system_prompt"] is None:
             data = {**data, "global_system_prompt": ""}
+        if "avatar_size" in data and data["avatar_size"] not in AVATAR_SIZES:
+            logger.warning(
+                "settings.yaml: invalid general.avatar_size %r; expected one of "
+                "%s, assuming the default (%s)",
+                data["avatar_size"], ", ".join(AVATAR_SIZES), DEFAULT_AVATAR_SIZE,
+            )
+            data = {**data, "avatar_size": DEFAULT_AVATAR_SIZE}
         return data
 
 
@@ -316,8 +365,25 @@ class Persona(BaseModel):
 
     @property
     def tts_capable(self) -> bool:
-        """TTS requires both reference audio AND its transcript."""
-        return bool(self.reference_audio and self.reference_audio_transcript)
+        """Does this persona carry the voice material this app can work with?
+
+        The reference CLIP is the only persona-side requirement. Whether a
+        transcript of that clip is *also* mandatory is a property of the
+        connected ENGINE, never of the persona: the tts-serve fleet splits
+        three ways (four engines never accept a transcript and Whisper the
+        clip themselves, most accept one optionally, three require one), and
+        a persona directory outlives whichever engine happens to be configured
+        in settings.yaml. Baking an engine verdict into persona data — or into
+        the Persona form — would go stale on the next engine switch, and
+        demanding a transcript the engine never wanted is exactly issue #164:
+        permanent silence from a persona the engine would have voiced happily.
+
+        The engine's own requirement is therefore enforced at the synthesis
+        boundary, where its capabilities document is actually in hand — see
+        `tts_client.doc_requires_reference_text()` /
+        `tts_client.reference_text_refusal()`.
+        """
+        return bool(self.reference_audio)
 
 
 class PersonasConfig(BaseModel):
@@ -409,8 +475,7 @@ def load_settings(path: Optional[Path] = None) -> AppSettings:
     target = path or _PROJECT_ROOT / "settings.yaml"
     if not target.exists():
         return AppSettings()
-    with open(target) as f:
-        raw = yaml.safe_load(f) or {}
+    raw = yaml_io.load_yaml_file(target) or {}
     _settings_cache = AppSettings(
         llm=LLMSettings(**raw.get("llm", {})),
         tts=TTSConfig(**raw.get("tts", {})),
@@ -550,8 +615,7 @@ def save_settings(config: AppSettings, path: Optional[Path] = None) -> None:
         "general": config.general.model_dump(exclude_none=False),
         "mcp": config.mcp.model_dump(exclude_none=False),
     }
-    with open(target, "w") as f:
-        yaml.dump(raw, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    yaml_io.save_yaml_file(target, raw)
     _settings_cache = config
 
 
@@ -568,8 +632,7 @@ def load_chatrooms(path: Optional[Path] = None) -> ChatRoomsConfig:
     target = path or _PROJECT_ROOT / "chatrooms.yaml"
     if not target.exists():
         return ChatRoomsConfig()
-    with open(target) as f:
-        raw = yaml.safe_load(f) or {}
+    raw = yaml_io.load_yaml_file(target) or {}
     _chatrooms_cache = ChatRoomsConfig(
         chat_rooms=[ChatRoom(**cr) for cr in raw.get("chat_rooms", [])],
         # A bare key ("default_echo_chamber:") is YAML null — treat it as
@@ -593,8 +656,7 @@ def save_chatrooms(config: ChatRoomsConfig, path: Optional[Path] = None) -> None
         # serializes every field.
         "default_echo_chamber": config.default_echo_chamber,
     }
-    with open(target, "w") as f:
-        yaml.dump(raw, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    yaml_io.save_yaml_file(target, raw)
     _chatrooms_cache = config
 
 

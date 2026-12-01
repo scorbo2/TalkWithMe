@@ -15,6 +15,9 @@
  * it is sent only after an explicit "Clear saved memories" click, and
  * memory_size is ALWAYS sent (the update endpoint requires it — an
  * omitted value must not silently reset the persona's memory budget).
+ * A second group of tests covers the editor LIST's avatar bubbles: the
+ * persona's image when one exists, the colored initial only as a
+ * fallback (see renderPersonaAvatar() in static/utils.js).
  *
  * How it works: persona.js and its dependencies are browser scripts that
  * share globals (no ES modules), so each test evaluates them in a fresh
@@ -56,12 +59,12 @@ function makeFakeElement(id) {
     const listeners = new Map(); // event type -> [listener, ...]
     const classSet = new Set();
     let innerHtml = "";
+    let textContent = "";
     let value = "";
 
     const el = {
         id,
         checked: false,
-        textContent: "",
         files: [],
         style: {},
         dataset: {},
@@ -96,6 +99,20 @@ function makeFakeElement(id) {
         set: (v) => {
             innerHtml = v;
             if (v === "") el.children.length = 0;
+        },
+        enumerable: true,
+    });
+
+    // Real DOM: assigning textContent REPLACES EVERY child node with one text
+    // node. Modelled, because renderPersonaAvatar()'s initial fallback assigns
+    // textContent — with a plain property here, a fix that wiped the bubble's
+    // other children (the sidebar's 🔇 badge) would look like a harmless text
+    // change and every avatar test would stay green while the bug shipped.
+    Object.defineProperty(el, "textContent", {
+        get: () => textContent,
+        set: (v) => {
+            textContent = v;
+            el.children.length = 0;
         },
         enumerable: true,
     });
@@ -195,6 +212,8 @@ function createFormHarness() {
     return {
         sandbox,
         elementById,
+        /** Build a detached fake element (for tests that drive a helper directly). */
+        createElement: (tag) => documentStub.createElement(tag),
         fetchStub,
         /** Evaluate an expression inside the app context (reaches let/const globals). */
         get(expression) {
@@ -593,4 +612,135 @@ test("submitPersonaForm_invalidMemorySize_showsErrorAndSendsNoRequest", async ()
         assert.ok(errEl.textContent.includes("Memory size"), `unexpected error for ${JSON.stringify(bad)}: ${errEl.textContent}`);
         assert.equal(mutationCall(h), undefined, `request sent for invalid budget ${JSON.stringify(bad)}`);
     }
+});
+
+/* ==========================================================================
+    Persona Editor list — avatar rendering
+
+    The list must show the persona's avatar image (like the sidebar does),
+    with the colored first-initial bubble ONLY as a fallback: no image on
+    the server, or the avatar endpoint failing behind a stale presence
+    flag. renderPersonaAvatar() in utils.js is shared by both lists, so
+    these cases lock the editor list to the sidebar's behavior.
+    ========================================================================== */
+
+/**
+ * Persona-summary fixture matching PersonaResponse in app/models.py.
+ *
+ * The two reference-presence flags are inert for this suite (the editor list
+ * never badges a voice), but they are part of the payload the browser actually
+ * receives, so they are here: tests/test_models.py::TestJsFixtureModelContract
+ * fails if this literal and the model drift apart in either direction.
+ */
+function summaryFixture({ name = "Al", avatarImage = false } = {}) {
+    return {
+        name,
+        description: "A test persona",
+        avatar_color: "#123456",
+        tts_capable: false,
+        avatar_image: avatarImage,
+        has_reference_audio: false,
+        has_reference_transcript: false,
+    };
+}
+
+/** Render the editor list against a canned GET /api/personas payload. */
+async function renderEditorList(h, personas) {
+    h.fetchStub.state.personas = personas;
+    await h.sandbox.renderPersonaEditorList();
+    return h.elementById("pe-list");
+}
+
+/** The avatar bubble div of the index-th rendered pe-list-item. */
+function avatarBubbleOf(peListEl, index) {
+    const item = peListEl.children[index];
+    const avatar = item.children.find((c) => c.className === "pe-list-item-avatar");
+    assert.ok(avatar, "pe-list-item has no .pe-list-item-avatar child");
+    return avatar;
+}
+
+test("renderPersonaEditorList_personaWithAvatarImage_showsImageBubbleNotInitial", async () => {
+    // GIVEN one persona whose summary reports an avatar image on the server:
+    const h = createFormHarness();
+
+    // WHEN the editor list renders:
+    const peListEl = await renderEditorList(h, [summaryFixture({ name: "Ada Lovelace", avatarImage: true })]);
+
+    // THEN the bubble holds an <img> aimed at the avatar endpoint (name
+    // percent-encoded), and NO initial text competes with the image:
+    const avatar = avatarBubbleOf(peListEl, 0);
+    assert.equal(avatar.children.length, 1, "avatar bubble should contain exactly the image");
+    const img = avatar.children[0];
+    assert.equal(img.tagName, "img");
+    assert.equal(img.src, "/api/personas/Ada%20Lovelace/avatar");
+    assert.equal(img.alt, "Ada Lovelace");
+    assert.equal(avatar.textContent, "", "initial text must not be rendered alongside the image");
+});
+
+test("renderPersonaEditorList_personaWithoutAvatarImage_showsColoredInitialBubble", async () => {
+    // GIVEN one persona with no avatar image on the server:
+    const h = createFormHarness();
+
+    // WHEN the editor list renders:
+    const peListEl = await renderEditorList(h, [summaryFixture({ name: "Ada Lovelace", avatarImage: false })]);
+
+    // THEN the bubble is the fallback: uppercase initial on the persona's
+    // configured color, and no image element:
+    const avatar = avatarBubbleOf(peListEl, 0);
+    assert.equal(avatar.children.length, 0, "no <img> for a persona without an avatar image");
+    assert.equal(avatar.textContent, "A");
+    assert.equal(avatar.style.backgroundColor, "#123456");
+});
+
+test("renderPersonaAvatar_brokenImageAlongsideAForeignChild_replacesOnlyItsOwnNode", () => {
+    // GIVEN the shared avatar helper filling a bubble that someone else also
+    // appends into — exactly what the sidebar does when it adds its 🔇 mute
+    // badge to the same .persona-avatar div after this helper returns,
+    const h = createFormHarness();
+    const bubble = h.elementById("avatar-bubble-under-test");
+
+    h.sandbox.renderPersonaAvatar(bubble, {
+        name: "Ada Lovelace",
+        avatar_color: "#123456",
+        avatar_image: true,
+    });
+    const foreign = h.createElement("span");
+    foreign.className = "mute-indicator";
+    bubble.appendChild(foreign);
+    const img = bubble.children.find((c) => c.tagName === "img");
+    assert.ok(img, "GIVEN: the helper appended its own image");
+
+    // WHEN the avatar endpoint 404s behind a stale presence flag,
+    img.onerror();
+
+    // THEN the helper takes back the node it owns and nothing more: the initial
+    // replaces the image, the foreign child stays. The pre-fix shape
+    // (`avatarEl.innerHTML = ""` + textContent) wiped the whole bubble, which
+    // is how a broken avatar silently deleted the sidebar's mute badge.
+    assert.ok(
+        !bubble.children.some((c) => c.tagName === "img"),
+        "the broken image must be gone",
+    );
+    assert.equal(bubble.textContent, "A", "the initial takes its place");
+    assert.deepEqual(
+        bubble.children.map((c) => c.className),
+        ["mute-indicator"],
+        "a child the helper never created is not its to delete",
+    );
+});
+
+test("renderPersonaEditorList_avatarImageFailsToLoad_fallsBackToInitialBubble", async () => {
+    // GIVEN a persona whose presence flag is stale — the avatar endpoint
+    // answers with an error once the browser actually requests the file:
+    const h = createFormHarness();
+    const peListEl = await renderEditorList(h, [summaryFixture({ name: "Ada Lovelace", avatarImage: true })]);
+    const avatar = avatarBubbleOf(peListEl, 0);
+    assert.equal(avatar.children[0].tagName, "img");
+
+    // WHEN the image fails to load (onerror fires):
+    avatar.children[0].onerror();
+
+    // THEN the bubble degrades to the initial instead of a broken image:
+    assert.equal(avatar.children.length, 0, "failed image must be removed from the bubble");
+    assert.equal(avatar.textContent, "A");
 });

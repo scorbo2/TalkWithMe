@@ -29,8 +29,8 @@ async function init() {
 }
 
 /**
- * Fetch general settings from the server. Currently only used to gate
- * the persona-name-mention detection feature.
+ * Fetch general settings from the server. Gates the persona-name-mention
+ * detection feature and applies the chat-bubble avatar size.
  */
 async function loadGeneralSettings() {
     try {
@@ -41,6 +41,10 @@ async function loadGeneralSettings() {
             personaNameMentionsEnabled = data.general.persona_name_mentions;
             maxPersonaReplies = data.general.max_persona_replies ?? 1;
             maxTurnsForContext = data.general.max_turns_for_context ?? 6;
+            // Must run before the first history render below — the attribute
+            // is what the stylesheet sizes avatars from, and setting it later
+            // would flash the default size first.
+            avatarSize = applyAvatarSize(data.general.avatar_size);
         }
     } catch (err) {
         console.warn("Failed to load general settings, using defaults:", err);
@@ -80,6 +84,9 @@ async function checkTTSHealth() {
         ttsStreaming = data.streaming || false;
         ttsEnabled = data.available; // Default on if server is available
         ttsServerType = data.server_type || "";
+        // "not required" and "not known" share one value; both mean the
+        // sidebar has no engine-side reason to distrust a persona's voice.
+        ttsReferenceTextRequired = !!data.reference_text_required;
         updateTTSToggleUI();
     } catch (err) {
         console.warn("TTS health check failed:", err);
@@ -87,8 +94,15 @@ async function checkTTSHealth() {
         ttsStreaming = false;
         ttsEnabled = false;
         ttsServerType = "";
+        ttsReferenceTextRequired = false;
         updateTTSToggleUI();
     }
+    // init() renders the persona sidebar before this check resolves, so the
+    // mute badges were drawn without knowing what the connected engine demands.
+    // A no-op until both modules are up (they load as classic scripts, so in
+    // the browser they always are — the guard is for the Node test harnesses
+    // that load a subset of static/).
+    if (typeof refreshPersonaSidebar === "function") refreshPersonaSidebar();
 }
 
 async function checkSTTHealth() {

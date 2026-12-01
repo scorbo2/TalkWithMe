@@ -29,6 +29,14 @@
     --sidebar-width: 310px;
     --topbar-height: 52px;
     --radius: 12px;
+    /* Chat-bubble avatar — "medium", the size this UI shipped with before
+       General settings → Avatar Size existed (docs/feature_avatar_size.md).
+       Keeping it as the root default is what makes "medium" mean "exactly
+       what it was yesterday": the token is always defined, and no
+       data-avatar-size rule has to restate it. */
+    --bubble-avatar-size: 64px;
+    --bubble-avatar-font: 1.5rem;
+    --bubble-avatar-gap: 12px;
 }
 
 body[data-theme="light"] {
@@ -476,18 +484,46 @@ html, body {
 .message-row.assistant {
     align-self: flex-start;
     align-items: flex-start; /* Top-align avatar with bubble, not bottom */
-    gap: 12px;               /* Wider gap to match the larger avatar */
+    gap: var(--bubble-avatar-gap); /* Keeps pace with the avatar it sits next to */
+}
+
+/* --------------------------------------------------------------------------
+   Chat-bubble avatar size (General settings → Avatar Size)
+
+   applyAvatarSize() in utils.js writes body[data-avatar-size] from the saved
+   general.avatar_size. The names are the contract: AVATAR_SIZES in
+   app/config.py, the <select> in templates/index.html and the rules below are
+   cross-checked by tests/test_avatar_size.js. Only the bubble avatar scales —
+   user rows have no avatar at all, and the sidebar / picker / editor bubbles
+   keep their own fixed sizes (a compact list is a list, not a reply).
+   -------------------------------------------------------------------------- */
+body[data-avatar-size="small"] {
+    --bubble-avatar-size: 44px;
+    --bubble-avatar-font: 1.05rem;
+    --bubble-avatar-gap: 8px;
+}
+
+body[data-avatar-size="large"] {
+    --bubble-avatar-size: 96px;
+    --bubble-avatar-font: 2.25rem;
+    --bubble-avatar-gap: 16px;
+}
+
+body[data-avatar-size="x-large"] {
+    --bubble-avatar-size: 128px;
+    --bubble-avatar-font: 3rem;
+    --bubble-avatar-gap: 20px;
 }
 
 .bubble-avatar {
-    width: 64px;
-    height: 64px;
+    width: var(--bubble-avatar-size);
+    height: var(--bubble-avatar-size);
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     font-weight: 700;
-    font-size: 1.5rem;
+    font-size: var(--bubble-avatar-font);
     color: #fff;
     flex-shrink: 0;
     overflow: hidden;
@@ -579,6 +615,19 @@ html, body {
 .tool-chip.error {
     color: #ff6b6b;
     border-color: #ff6b6b;
+}
+
+/* One muted line under a reply whose streaming voice died (noteTtsUnavailable
+   -ForReply in tts.js). It is appended to the row's .bubble-content column,
+   NOT to the row: .message-row is a flex row (avatar | content), so a direct
+   row child renders beside the bubble as a squeezed third column. Muted, not
+   red: it reports "this reply has no audio", not a broken app. */
+.tts-note {
+    font-size: 0.8rem;
+    line-height: 1.4;
+    margin-top: 6px;
+    padding: 0 4px;
+    color: var(--text-secondary);
 }
 
 /* Loading indicator */
@@ -886,6 +935,16 @@ html, body {
     color: #fff;
     flex-shrink: 0;
     overflow: hidden;
+}
+
+/* Avatar image fills the bubble (same treatment as the sidebar's
+   .persona-avatar img); the colored initial only shows when the
+   persona has no image, or the avatar endpoint fails. */
+.pe-list-item-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
 }
 
 .pe-list-item-info {
@@ -1587,6 +1646,17 @@ html, body {
     font-size: 0.8rem;
     color: #fff;
     flex-shrink: 0;
+    overflow: hidden;
+}
+
+/* Avatar image fills the bubble (same treatment as the sidebar's
+   .persona-avatar img); the colored initial only shows when the
+   persona has no image, or the avatar endpoint fails. */
+.pp-list-item-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
 }
 
 .pp-list-item-info {
@@ -1667,11 +1737,27 @@ html, body {
     transform: scale(0.95);
 }
 
-/* Delete button per message row. Styled after .audio-play-btn, but kept
-   out of the way: invisible until the row is hovered (or the button is
-   keyboard-focused), and always visible on touch devices (no hover state).
-   A disabled button (streaming, not yet persisted) stays hidden even on
-   hover — there is nothing to delete mid-stream. */
+/* Wrapper for the per-message copy + delete buttons. The content containers
+   are column flex boxes, so this wrapper lets the two buttons sit in one row
+   instead of stacking vertically. It is also the anchor the audio replay
+   container is inserted before — see getAudioContainer() in chat.js. */
+.message-actions {
+    display: flex;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.user-message-content .message-actions {
+    align-self: flex-end;
+}
+
+.bubble-content .message-actions {
+    align-self: flex-start;
+}
+
+/* Shared base styles for both buttons: invisible until the row is hovered
+   (or keyboard-focused), always visible on touch devices. */
+.message-copy-btn,
 .message-delete-btn {
     background: transparent;
     border: 1px solid transparent;
@@ -1683,39 +1769,41 @@ html, body {
     transition: background 0.15s, color 0.15s;
     line-height: 1;
     opacity: 0;
-    margin-top: 2px;
 }
 
-/* Align the button with the bubble edge: right for user rows, left for
-   persona rows (the two content containers stack in opposite corners). */
-.user-message-content .message-delete-btn {
-    align-self: flex-end;
-}
-
-.bubble-content .message-delete-btn {
-    align-self: flex-start;
-}
-
+.message-row:hover .message-copy-btn,
+.message-row:focus-within .message-copy-btn,
 .message-row:hover .message-delete-btn,
 .message-row:focus-within .message-delete-btn {
     opacity: 1;
 }
 
+.message-copy-btn:hover,
 .message-delete-btn:hover {
     background: var(--bg-tertiary);
     color: var(--text-secondary);
     border-color: var(--border-color);
 }
 
+.message-copy-btn:active,
 .message-delete-btn:active {
     transform: scale(0.95);
 }
 
+/* The copy button confirms with a ✅/❌ for a moment; emoji are not all the
+   same width, so reserving the box keeps the action row from twitching. */
+.message-copy-btn {
+    min-width: 1.7em;
+    text-align: center;
+}
+
+/* Disabled rules below are delete-only on purpose: a mid-stream delete button
+   has nothing to delete yet, so it stays hidden even on hover. A copy button
+   is never disabled, so styling that state would be dead code. */
 .message-delete-btn:disabled {
     cursor: default;
 }
 
-/* Disabled = still streaming = invisible even while hovering. */
 .message-row:hover .message-delete-btn:disabled,
 .message-row:focus-within .message-delete-btn:disabled {
     opacity: 0;
@@ -1723,7 +1811,8 @@ html, body {
 }
 
 @media (hover: none) {
-    /* Touch devices: no hover to reveal the button, so keep it visible. */
+    /* Touch devices: no hover to reveal the buttons, so keep them visible. */
+    .message-copy-btn,
     .message-delete-btn:not(:disabled) {
         opacity: 1;
     }

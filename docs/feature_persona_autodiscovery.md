@@ -289,4 +289,20 @@ is empty": an existing-but-empty Personas directory is deliberately NOT re-seede
 so deleting every persona does not resurrect the stock examples on the next
 restart.
 
+---
 
+## Addendum: renaming a persona moves its directory
+
+**Rename moves the directory (when safe).** A persona *name* change rewrites the `prompt.md` `name:` field AND renames the persona's directory to `sanitize_persona_dirname(new_name)` — unless the sanitized name is empty or the target directory already exists (two distinct names can sanitize to the same directory, e.g. `O'Brien` and `O*Brien`), in which case the directory is kept and the frontmatter `name:` field preserves the identity. The move happens after the field writes and is best-effort: a skipped or failed rename keeps the old directory and the save still succeeds (a plain save — no name change — never moves a directory). Deleting a persona deletes the directory. `GET /api/personas` returns personas in raw directory/creation order — sorting is a frontend concern (see **Persona list ordering**).
+
+Consequences worth remembering:
+
+- `sanitize_persona_dirname()` is **not injective**: `O'Brien` and `O*Brien` map to the same
+  directory. That is why the move is conditional and the frontmatter `name:` field is the
+  identity of record.
+- The directory name is never user-chosen — same rule as `ref.wav` / `ref.txt` /
+  `image.<ext>`.
+- `GET /api/personas` returns raw directory/creation order **on purpose**; sorting
+  (`comparePersonasByName()` in `static/utils.js`) is a frontend concern.
+
+Tests: `tests/test_persona_store.py`.
