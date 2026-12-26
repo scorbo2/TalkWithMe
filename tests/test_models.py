@@ -366,7 +366,7 @@ _TESTS_DIR = Path(__file__).resolve().parent
 _FIXTURE_CLAIM_RE = re.compile(
     r"/\*\*(?P<claim>(?:(?!\*/)[\s\S])*?)\*/\s*"
     r"function\s+(?P<name>\w+)\s*\([^)]*\)\s*\{\s*"
-    r"return\s*\{(?P<body>[\s\S]*?)\};?\s*\}"
+    r"return\s*\{(?P<body>[\s\S]*?)\n\s*\};?\s*\}"
 )
 
 #: Both word orders in the wild: "... matching PersonaResponse in
