@@ -254,6 +254,16 @@ class TestSetAndClearLlmApiKey:
         assert f"{llm_auth.KEY_FILENAME} = sk-ui-123" in text
         assert llm_auth.get_llm_api_key() == "sk-ui-123"
 
+    def test_set_llm_api_key_file_is_owner_only_mode(self, tmp_path):
+        # GIVEN the UI stores a key,
+        llm_auth.set_llm_api_key("sk-ui-123")
+
+        # THEN the secret file is restricted to owner read/write (0600),
+        # not the default 0644/0664 the umask would otherwise give it:
+        import stat
+        mode = (tmp_path / llm_auth.KEY_FILENAME).stat().st_mode
+        assert stat.S_IMODE(mode) == 0o600
+
     def test_set_llm_api_key_invalidates_cache_next_request_sees_it(self, monkeypatch):
         # GIVEN a stale key cached from the environment:
         monkeypatch.setenv(llm_auth.ENV_VAR_NAME, "sk-old")

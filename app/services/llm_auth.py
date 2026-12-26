@@ -148,6 +148,8 @@ def set_llm_api_key(key: str) -> None:
         f"{KEY_FILENAME} = {value}\n",
         encoding="utf-8",
     )
+    # The key is a secret: restrict it to owner read/write (docs/feature_api_key.md).
+    os.chmod(path, 0o600)
     invalidate_llm_api_key()
     # Name the operation and the file, never the value: the key must not
     # reach the log (docs: 'NEVER logged').
