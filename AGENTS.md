@@ -113,6 +113,7 @@ Frontend suites are plain Node 20+, standalone, and deliberately **not** collect
 | `renderPersonaPickerList()` in `static/chatrooms.js` | `node tests/test_persona_picker.js` |
 | `renderPersonaAvatar()` / `replaceAvatarImageWithInitial()` in `static/utils.js` (the shared avatar bubble) | `node tests/test_voice_badge.js` **and** `node tests/test_persona_form.js`, plus `node tests/test_persona_picker.js` if its *rendering* (not its cleanup) changed |
 | `static/tts-params.js`, the TTS wiring in `static/settings.js`, or the capabilities fixtures | `node tests/test_tts_settings.js` |
+| the UI-managed LLM API key wiring (`loadLlmApiKeyStatus`/`renderLlmApiKeyStatus`/`clearLlmApiKey` and the key save path in `static/settings.js`, the `sfLlmApiKey*` refs in `static/state.js`, the key field in `templates/index.html`) | `node tests/test_llm_api_key_ui.js` |
 | the playback queues in `static/tts.js`, or `setSpeakingHighlight`/`beginSpeaking`/`endSpeaking`/`playPersistedAudio` in `static/chat.js` | `node tests/test_speaking_highlight.js` |
 | the stop button (`stopAudioPlayback`/`stopAllAudioSources`/`updateStopButtonUI`/`playAudioSource` in `static/tts.js`), or the mute clearing in `sendMessage`/`playPersistedAudio` (`static/chat.js`) | `node tests/test_stop_button.js` |
 | the sentence splitter (`extractSentences`/`isSentenceEnd`/`accumulateForTTS`, `NON_TERMINAL_ABBREVIATIONS`/`SENTENCE_BOUNDARY_RE` in `static/tts.js`) | `node tests/test_sentence_split.js` |
@@ -249,8 +250,12 @@ ordering**). See `docs/feature_persona_autodiscovery.md`.
   project root (`llm_api_key = <value>` format; `llm_api_key.example` is the committed template).
   The key is **deliberately not** part of `AppSettings` — `GET/PUT /api/settings` round-trip the
   settings models, so a model field would leak the key to disk and onto the API surface. It is
-  never logged (the startup log reports only `configured`/`not configured`), never shown in the
-  UI, and not reloadable at runtime (restart required). `llm.py` sends it as `Authorization:
+  never logged (the startup log reports only `configured`/`not configured`), and its value is
+  never shown in the UI — the status endpoint (`GET /api/settings/llm-api-key`) answers
+  `{configured, source}` only. It IS reloadable at runtime: `PUT`/`DELETE
+  /api/settings/llm-api-key` store/clear the file key and call `invalidate_llm_api_key()`, so
+  the next LLM request picks the change up — no restart. The env var keeps precedence over the
+  file key. `llm.py` sends it as `Authorization:
   Bearer <key>` on every LLM call via its `_llm_client()` factory (both the streaming and the
   non-streaming router call build clients through it), and `llm.warn_if_plaintext_llm()` logs
   `Warning: your LLM connection uses http; your chats are sent in cleartext.` once per distinct
