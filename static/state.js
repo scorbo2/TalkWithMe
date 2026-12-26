@@ -197,6 +197,13 @@ const sfLlmBaseUrl = document.getElementById("sf-llm-base-url");
 const sfLlmModel = document.getElementById("sf-llm-model");
 const sfLlmMaxTokens = document.getElementById("sf-llm-max-tokens");
 const sfLlmTemperature = document.getElementById("sf-llm-temperature");
+// UI-managed LLM API key (docs/feature_api_key.md): the password input is
+// never pre-filled with a stored key; the status line reports
+// configured/source without ever revealing the value; the clear button
+// only shows when a file key exists.
+const sfLlmApiKey = document.getElementById("sf-llm-api-key");
+const sfLlmApiKeyStatus = document.getElementById("sf-llm-api-key-status");
+const sfLlmApiKeyClear = document.getElementById("sf-llm-api-key-clear");
 
 // Settings form fields — TTS
 const sfTtsEnabled = document.getElementById("sf-tts-enabled");
