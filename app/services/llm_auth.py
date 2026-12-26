@@ -141,15 +141,27 @@ def set_llm_api_key(key: str) -> None:
     if "\n" in value or "\r" in value:
         raise ValueError("LLM API key must not contain line breaks")
     path = _PROJECT_ROOT / KEY_FILENAME
-    path.write_text(
-        "# Managed from the Servers settings dialog (docs/feature_api_key.md).\n"
-        "# The TALKWITHME_LLM_API_KEY environment variable takes precedence\n"
-        "# over this file when both are set.\n"
-        f"{KEY_FILENAME} = {value}\n",
-        encoding="utf-8",
-    )
-    # The key is a secret: restrict it to owner read/write (docs/feature_api_key.md).
-    os.chmod(path, 0o600)
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        tmp_path.write_text(
+            "# Managed from the Servers settings dialog (docs/feature_api_key.md).\n"
+            "# The TALKWITHME_LLM_API_KEY environment variable takes precedence\n"
+            "# over this file when both are set.\n"
+            f"{KEY_FILENAME} = {value}\n",
+            encoding="utf-8",
+        )
+        # The key is a secret: restrict it to owner read/write (docs/feature_api_key.md).
+        # chmod'd on the temp file BEFORE it becomes visible at ``path``, so the
+        # key never exists anywhere with loose permissions — a write-then-chmod
+        # would briefly expose it at 0644/0664 under the process umask.
+        os.chmod(tmp_path, 0o600)
+        # Atomic swap — a failure before this point can never truncate or expose
+        # the previous file (same pattern as app/services/yaml_io.py).
+        os.replace(tmp_path, path)
+    except BaseException:
+        # Never leave the half-written temp lying around for the next run.
+        tmp_path.unlink(missing_ok=True)
+        raise
     invalidate_llm_api_key()
     # Name the operation and the file, never the value: the key must not
     # reach the log (docs: 'NEVER logged').

@@ -11,6 +11,7 @@ reads the real key file or the developer's environment.
 """
 
 import logging
+import os
 
 import pytest
 
@@ -263,6 +264,48 @@ class TestSetAndClearLlmApiKey:
         import stat
         mode = (tmp_path / llm_auth.KEY_FILENAME).stat().st_mode
         assert stat.S_IMODE(mode) == 0o600
+
+    def test_set_llm_api_key_no_loose_permission_window_before_replace(self, tmp_path, monkeypatch):
+        # Hardening from gate t_54e47e41: the key file must never exist with
+        # loose permissions, not even microscopically. The old code wrote the
+        # key file with the umask (0644/0664) and THEN chmod'd it to 0600,
+        # leaving a window where the secret was group/world-readable.
+        import stat
+
+        observed = {}
+
+        real_replace = os.replace
+
+        def recording_replace(src, dst):
+            # Inspect the source file's mode at the moment it is about to
+            # become visible at the final path.
+            observed["mode"] = stat.S_IMODE(os.stat(src).st_mode)
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", recording_replace)
+        llm_auth.set_llm_api_key("sk-ui-123")
+
+        assert observed.get("mode") == 0o600, (
+            "the key file was swapped into place before its 0600 mode was set"
+        )
+
+    def test_set_llm_api_key_failure_leaves_no_temp_and_keeps_old_key(self, tmp_path, monkeypatch):
+        # The atomic-write pattern must not corrupt or half-overwrite:
+        # a failure before os.replace() leaves the previous key file intact
+        # and no stray temp file behind.
+        llm_auth.set_llm_api_key("sk-old")
+
+        def failing_replace(src, dst):
+            raise OSError("simulated disk failure")
+
+        monkeypatch.setattr(os, "replace", failing_replace)
+        with pytest.raises(OSError):
+            llm_auth.set_llm_api_key("sk-new")
+
+        assert (tmp_path / llm_auth.KEY_FILENAME).read_text(
+            encoding="utf-8"
+        ).count("sk-old") == 1
+        assert not (tmp_path / f"{llm_auth.KEY_FILENAME}.tmp").exists()
 
     def test_set_llm_api_key_invalidates_cache_next_request_sees_it(self, monkeypatch):
         # GIVEN a stale key cached from the environment:
