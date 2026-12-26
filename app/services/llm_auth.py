@@ -11,10 +11,14 @@ and onto the API surface. It is resolved once per process, from (in priority ord
    format — see llm_api_key.example).
 
 If neither source is present (or yields a blank value), no key is used —
-a local llama.cpp server needs none. The key is never logged, never
-returned by any endpoint, and never shown in the UI. It is resolved at
-startup only: changing it requires a restart (no runtime reload, by
-design).
+a local llama.cpp server needs none. The key is never logged and never
+returned by any endpoint.
+
+Runtime management (docs/feature_api_key.md, "UI-managed key" section):
+set_llm_api_key() / clear_llm_api_key() write and remove the file source
+from the settings UI, and invalidate the cache so the next outgoing
+request picks the change up without a restart. The environment variable
+still wins when set — a deployment-level override the UI cannot touch.
 """
 
 import logging
@@ -113,9 +117,65 @@ def get_llm_api_key() -> Optional[str]:
 def invalidate_llm_api_key() -> None:
     """Forget the cached key.
 
-    For tests. The app itself resolves once per process: the key is not
-    reloadable at runtime, by design (changing it requires a restart).
+    Called after every runtime key change (set/clear) so the next
+    get_llm_api_key() re-resolves from the sources — the UI change
+    takes effect on the next outgoing request, no restart needed.
     """
     global _api_key, _loaded
     _api_key = None
     _loaded = False
+
+
+def set_llm_api_key(key: str) -> None:
+    """Persist a new key to the project-root file (UI management path).
+
+    Writes the documented ``llm_api_key = <key>`` format and invalidates
+    the cache, so the next request uses the new key without a restart.
+    Surrounding whitespace is stripped (a paste artifact, never part of a
+    real key). The value is never logged. A blank value is rejected —
+    callers must validate user input before reaching here.
+    """
+    value = key.strip()
+    if not value:
+        raise ValueError("refusing to store a blank LLM API key")
+    if "\n" in value or "\r" in value:
+        raise ValueError("LLM API key must not contain line breaks")
+    path = _PROJECT_ROOT / KEY_FILENAME
+    path.write_text(
+        "# Managed from the Servers settings dialog (docs/feature_api_key.md).\n"
+        "# The TALKWITHME_LLM_API_KEY environment variable takes precedence\n"
+        "# over this file when both are set.\n"
+        f"{KEY_FILENAME} = {value}\n",
+        encoding="utf-8",
+    )
+    invalidate_llm_api_key()
+    # Name the operation and the file, never the value: the key must not
+    # reach the log (docs: 'NEVER logged').
+    logger.info("LLM API key stored in %s from the settings UI", KEY_FILENAME)
+
+
+def clear_llm_api_key() -> None:
+    """Remove the project-root key file (UI management path).
+
+    Deletes the file when it exists (a no-op otherwise) and invalidates
+    the cache, so the next request runs keyless without a restart. An
+    env-var key is a deployment-level override: it cannot be cleared
+    from the UI, and the status endpoint reports it as such.
+    """
+    path = _PROJECT_ROOT / KEY_FILENAME
+    if path.is_file():
+        path.unlink()
+    invalidate_llm_api_key()
+    logger.info("LLM API key file %s cleared from the settings UI", KEY_FILENAME)
+
+
+def llm_api_key_source() -> Optional[str]:
+    """Where the current key comes from: ``"env"``, ``"file"``, or ``None``.
+
+    Same resolution order as load_llm_api_key(), but returns only the
+    source NAME — never the value — so the UI can tell the user a key is
+    configured (and from where) without ever receiving the key itself.
+    """
+    if _key_from_env() is not None:
+        return "env"
+    return "file" if _key_from_file() is not None else None
