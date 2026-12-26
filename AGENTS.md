@@ -691,6 +691,9 @@ Chat rooms are stored in `chatrooms.yaml` and managed via `get_chatrooms()` / `s
 | `POST` | `/api/stt` | Proxy audio → STT `/v1/audio/transcriptions`; returns `{text, language}` |
 | `GET` | `/api/settings` | Get current settings |
 | `PUT` | `/api/settings` | Update and persist settings to `settings.yaml` |
+| `GET` | `/api/settings/llm-api-key` | UI-managed LLM key status: `{configured, source}` (source is `"env"`, `"file"`, or `null` — never the value) |
+| `PUT` | `/api/settings/llm-api-key` | Store a key in the project-root `llm_api_key` file (body `{"api_key": "***"}`; blank/newline-bearing/over-512 → 422). Takes effect on the next LLM request, no restart. Env var keeps precedence |
+| `DELETE` | `/api/settings/llm-api-key` | Remove the stored file key (no-op when absent; cannot clear an env-var key) |
 
 ## Persona CRUD cascades
 
