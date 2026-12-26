@@ -9,13 +9,15 @@ from app import config as app_config
 from app.config import AppSettings, LLMSettings, STTConfig, TTSConfig
 from app.models import (
     GeneralSettingsResponse,
+    LLMApiKeySetRequest,
+    LLMApiKeyStatusResponse,
     LLMSettingsResponse,
     SettingsResponse,
     SettingsUpdateRequest,
     STTSettingsResponse,
     TTSSettingsResponse,
 )
-from app.services import llm, tts_client
+from app.services import llm, llm_auth, tts_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -154,3 +156,63 @@ def update_settings(req: SettingsUpdateRequest):
                 updated.llm.base_url, updated.tts.is_active, updated.stt.is_active)
 
     return _to_response(updated)
+
+
+# ---------------------------------------------------------------------------
+# LLM API key (docs/feature_api_key.md, "UI-managed key")
+#
+# Deliberately a dedicated endpoint family, NOT part of PUT /api/settings:
+# the key never rides the settings payload, so no request or response model
+# for the settings round-trip can carry it, and settings.yaml (git-tracked)
+# is never touched by key operations. The key lives in the project-root
+# llm_api_key file (gitignored), managed through llm_auth.
+# ---------------------------------------------------------------------------
+
+def _llm_api_key_status() -> LLMApiKeyStatusResponse:
+    """Snapshot the key situation as a status-only response (never the value)."""
+    source = llm_auth.llm_api_key_source()
+    return LLMApiKeyStatusResponse(configured=source is not None, source=source)
+
+
+@router.get("/llm-api-key", response_model=LLMApiKeyStatusResponse)
+def get_llm_api_key_status():
+    """Whether an LLM API key is configured, and from which source.
+
+    Returns the status model only — the key value is never returned by
+    any endpoint. The UI uses this to show "a key is stored" (and whether
+    it can be changed here) without ever receiving the value.
+    """
+    return _llm_api_key_status()
+
+
+@router.put("/llm-api-key", response_model=LLMApiKeyStatusResponse)
+def set_llm_api_key(req: LLMApiKeySetRequest):
+    """Store an LLM API key in the project-root llm_api_key file.
+
+    Stored OUTSIDE settings.yaml (git-tracked); takes effect on the next
+    outgoing LLM request without a restart (the key cache is invalidated,
+    and llm.py re-resolves per request). Blank values are rejected with
+    422. When TALKWITHME_LLM_API_KEY is set, the file is still stored but
+    the env var keeps precedence — the returned status says so.
+    """
+    try:
+        llm_auth.set_llm_api_key(req.api_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    logger.info("LLM API key updated from the settings UI (source: %s)",
+                llm_auth.llm_api_key_source())
+    return _llm_api_key_status()
+
+
+@router.delete("/llm-api-key", response_model=LLMApiKeyStatusResponse)
+def clear_llm_api_key():
+    """Remove the project-root llm_api_key file (clear the UI-managed key).
+
+    A no-op when the file is absent. An env-var key is a deployment-level
+    override: it cannot be cleared from here, and the returned status
+    keeps reporting configured=true with source="env".
+    """
+    llm_auth.clear_llm_api_key()
+    logger.info("LLM API key cleared from the settings UI (source now: %s)",
+                llm_auth.llm_api_key_source())
+    return _llm_api_key_status()

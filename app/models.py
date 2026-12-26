@@ -322,6 +322,30 @@ class SettingsResponse(BaseModel):
     general: GeneralSettingsResponse
 
 
+class LLMApiKeySetRequest(BaseModel):
+    """Store a new LLM API key from the settings UI.
+
+    Request-only: the response to every key endpoint is
+    LLMApiKeyStatusResponse, which carries no key — the value is never
+    echoed back over the API surface (docs/feature_api_key.md).
+    """
+    api_key: str = Field(..., min_length=1, max_length=512)
+
+
+class LLMApiKeyStatusResponse(BaseModel):
+    """Whether an LLM API key is configured, and from which source.
+
+    Deliberately has no key field: GET /api/settings/llm-api-key and the
+    set/clear responses ALL return this model, so no endpoint can return
+    the key (docs/feature_api_key.md, "never returned by any endpoint").
+    """
+    configured: bool
+    # "env" when TALKWITHME_LLM_API_KEY takes precedence (a deployment
+    # override the UI cannot change), "file" when the project-root
+    # llm_api_key file is the source, None when no key is configured.
+    source: Optional[str] = None
+
+
 # ---------------------------------------------------------------------------
 # Internal models (not exposed over the API)
 # ---------------------------------------------------------------------------
