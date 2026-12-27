@@ -304,6 +304,7 @@ function populateSettingsForm(data) {
         data.tts.parameters && typeof data.tts.parameters === "object" ? data.tts.parameters : {};
     sfTtsTimeout.value = data.tts.timeout ?? 120;
     sfTtsStreaming.checked = data.tts.streaming || false;
+    sfTtsCancelOnStop.checked = data.tts.cancel_generation_on_stop || false;
     updateTtsFieldsState();
 
     // STT
@@ -429,6 +430,11 @@ function collectSettingsFromForm() {
             base_url: sfTtsBaseUrl.value.trim(),
             timeout: parseFloat(sfTtsTimeout.value),
             streaming: sfTtsStreaming.checked,
+            // Cancel-on-stop option (docs/feature_cancel_tts_on_stop.md):
+            // part of the full-replacement tts section, like every other
+            // field in it — always sent, so the saved state is exactly
+            // what the form showed.
+            cancel_generation_on_stop: sfTtsCancelOnStop.checked,
             // Generic engine parameters (plan T1/M4): collected from the
             // rendered widgets; an empty object when nothing is rendered.
             // When no capabilities document is loaded (server down, TTS
@@ -508,6 +514,11 @@ async function submitSettings(e) {
 
         // Update in-memory TTS state based on new settings
         ttsStreaming = data.tts.streaming;
+        // Cancel-on-stop runtime flag (docs/feature_cancel_tts_on_stop.md):
+        // the value just saved is what this page runs with from now on —
+        // same source as ttsStreaming above (the form sent it, the server
+        // round-trips it verbatim).
+        ttsCancelOnStop = data.tts.cancel_generation_on_stop;
         // Refresh in-memory general settings from the server's authoritative
         // response (we no longer send them, so there is nothing to read back
         // from our own payload).

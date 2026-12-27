@@ -59,6 +59,61 @@ function stopAudioPlayback() {
     audioPlaybackStopped = true;
     stopAllAudioSources();
     stopAudioBtn.disabled = true;
+    // Cancel-on-stop (docs/feature_cancel_tts_on_stop.md): with the option
+    // ON, stop ALSO cancels the current response's TTS work. The mute above
+    // stays engaged, so the next user prompt or replay click lifts both as
+    // usual — the cancellation is not sticky. With the option OFF this is
+    // the pre-feature mute-only stop, byte for byte.
+    if (ttsCancelOnStop) cancelTtsGenerationForCurrentReply();
+}
+
+/**
+ * Cancel-on-stop (docs/feature_cancel_tts_on_stop.md): tear down every TTS
+ * task belonging to the response that was just stopped.
+ *
+ * Three layers, matching the setting's promise:
+ *  - Queued sentences of the stopped message are dropped from all three
+ *    pipeline queues, so they never reach /api/tts. Sentences that arrive
+ *    AFTER this returns are handled by the enqueue gate in
+ *    enqueueTTS()/enqueueStreamingTTS() — the LLM stream keeps running,
+ *    cancelling it is out of scope (docs/feature_cancel_tts_on_stop.md
+ *    "Findings").
+ *  - In-flight /api/tts fetches of the stopped message are aborted through
+ *    their AbortControllers: the browser stops waiting, and the server sees
+ *    the connection drop (the backend half lives in
+ *    app/routers/tts.py::tts_proxy, which cancels the synthesis it was
+ *    mid-way through when a client disconnects).
+ *  - Decoded buffers of the stopped message waiting for playback are
+ *    discarded: audio that fully arrived before the cancel is already
+ *    persisted (its replay button stays), and a cancelled response must not
+ *    resume playback later when an UNRELATED replay click lifts the mute.
+ *
+ * Scope is the CURRENT response only, by the same belongsToMessage rule the
+ * voice-verdict path uses: other responders' queued sentences and in-flight
+ * fetches keep running (the cancel says nothing about them), and a message
+ * the server never identified (no message_id on "start") is nobody's to
+ * cancel — issue #174's rule again.
+ */
+function cancelTtsGenerationForCurrentReply() {
+    const messageId = currentAssistantMessageId;
+    if (isKnownMessageId(messageId)) {
+        for (const queue of [audioQueue, ttsRequestQueue, audioBufferQueue]) {
+            for (let i = queue.length - 1; i >= 0; i -= 1) {
+                if (belongsToMessage(queue[i], messageId)) queue.splice(i, 1);
+            }
+        }
+    }
+    for (const [controller, owner] of [...ttsFetchAborts]) {
+        if (belongsToMessage({ messageId: owner }, messageId)) {
+            try {
+                controller.abort();
+            } catch (err) {
+                // abort() on a settled fetch is a documented no-op; anything
+                // else means a broken AbortController implementation.
+                console.warn("cancelTtsGenerationForCurrentReply: abort() failed:", err);
+            }
+        }
+    }
 }
 
 /**
@@ -85,6 +140,18 @@ function stopAllAudioSources() {
    ========================================================================== */
 
 function enqueueTTS(personaName, text) {
+    // Cancel-on-stop (docs/feature_cancel_tts_on_stop.md): while the mute
+    // is engaged with the option ON, the current response is cancelled —
+    // its sentences must not reach /api/tts. The next user prompt (or
+    // replay click) clears the mute and TTS generates like normal again:
+    // the cancellation is not sticky. With the option OFF the enqueue goes
+    // through exactly as before — mute-only means fetched, persisted, but
+    // never played (docs/feature_stop_button.md).
+    if (ttsCancelOnStop && audioPlaybackStopped) {
+        console.warn("TTS enqueue skipped (stop cancelled this reply's generation):",
+                     previewForLog(text));
+        return;
+    }
     // Capture the current assistant message ID so this audio request
     // knows which message it belongs to, even if the global ID changes
     // before the async fetch completes.
@@ -114,6 +181,16 @@ async function processAudioQueue() {
             }
         }
     } catch (err) {
+        if (isAbortError(err)) {
+            // Cancel-on-stop aborted this fetch on purpose: the queue
+            // entry was already dropped with the cancel, so there is
+            // nothing to retry, no verdict to record, and nothing owed
+            // under the bubble. The finally below re-enters the pipeline,
+            // which now finds an empty queue.
+            console.warn("TTS playback fetch aborted (cancel-on-stop):",
+                         previewForLog(item.text));
+            return;
+        }
         // Same verdict path the streaming queue uses, and the same rule: the
         // SERVER says whether this is a permanent statement about this
         // persona's voice (no transcript while the connected engine demands
@@ -225,6 +302,14 @@ function accumulateForTTS(token, personaName) {
 
 /** Push a sentence into the fetch queue and kick off the fetch pipeline. */
 function enqueueStreamingTTS(personaName, text) {
+    // Cancel-on-stop: same gate as enqueueTTS() — see there for the full
+    // reasoning. A cancelled reply's sentences never reach /api/tts; the
+    // next prompt's sentences generate as normal.
+    if (ttsCancelOnStop && audioPlaybackStopped) {
+        console.warn("streaming TTS skipped (stop cancelled this reply's generation):",
+                     previewForLog(text));
+        return;
+    }
     // Stamp the current message ID at enqueue time. It was issued by the
     // server in the "start" event, so it is already correct for this
     // response — no backfilling needed when "done" arrives.
@@ -423,6 +508,16 @@ async function processTTSRequests() {
             processAudioBufferQueue();
         }
     } catch (err) {
+        if (isAbortError(err)) {
+            // Cancel-on-stop aborted this fetch on purpose: the sentence
+            // was dropped with the cancel, so nothing is owed to the
+            // server, no verdict applies, and the bubble keeps its text.
+            // The finally below re-enters the pipeline, which now finds
+            // an empty queue — no stuck state behind the stop button.
+            console.warn("TTS streaming fetch aborted (cancel-on-stop):",
+                         previewForLog(item.text));
+            return;
+        }
         // The server decides whether this failure is a verdict on the voice;
         // see isVoiceVerdict. When it is one, every remaining sentence of this
         // message would hear the same answer, so drop them and show its reason.
@@ -552,6 +647,20 @@ function isVoiceVerdict(err) {
 }
 
 /**
+ * Did the stop button abort this fetch on purpose (cancel-on-stop)?
+ *
+ * A fetch aborted through its AbortController rejects with a DOMException
+ * named "AbortError" (test harnesses reject with a plain Error carrying the
+ * same name). That is neither a voice verdict nor an engine hiccup: the
+ * sentence was dropped with the cancel, so the pipeline owes the server no
+ * retry and the bubble no verdict — it just must not fall into the verdict
+ * path or the loud-failure path below.
+ */
+function isAbortError(err) {
+    return Boolean(err && err.name === "AbortError");
+}
+
+/**
  * Fetch TTS audio from the server and persist it to disk.
  *
  * @param {string} personaName - Which persona to synthesize for.
@@ -561,54 +670,74 @@ function isVoiceVerdict(err) {
  *   regardless of when this fetch resolves.
  * @throws {Error} with `.status`, `.detail` and the server's `.refusal` class
  *   on a non-2xx response, so the pipeline can tell a voice verdict from a
- *   hiccup without reading the status (isVoiceVerdict).
+ *   hiccup without reading the status (isVoiceVerdict). An aborted fetch
+ *   (cancel-on-stop) rejects with the AbortController's "AbortError"
+ *   (isAbortError).
  */
 async function fetchTTS(personaName, text, messageId) {
-    const resp = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, persona_name: personaName }),
-    });
-
-    if (!resp.ok) {
-        const { detail, refusal } = await readTtsErrorBody(resp);
-        console.warn("TTS request failed:", resp.status, refusal || "no-refusal", detail);
-        throw ttsRequestError(resp.status, detail, refusal);
+    // Cancel-on-stop (docs/feature_cancel_tts_on_stop.md): while the option
+    // is ON, every in-flight fetch carries an AbortController registered in
+    // ttsFetchAborts with the message it synthesizes for, so the stop button
+    // can abort exactly the stopped response's fetches. With the option OFF
+    // nothing is registered and `signal` stays undefined — the request goes
+    // out byte-for-byte as before the feature.
+    let controller = null;
+    if (ttsCancelOnStop) {
+        controller = new AbortController();
+        ttsFetchAborts.set(controller, messageId);
     }
+    try {
+        const resp = await fetch("/api/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, persona_name: personaName }),
+            signal: controller ? controller.signal : undefined,
+        });
 
-    const data = await resp.json();
-    if (!data.audio_base64) return null;
+        if (!resp.ok) {
+            const { detail, refusal } = await readTtsErrorBody(resp);
+            console.warn("TTS request failed:", resp.status, refusal || "no-refusal", detail);
+            throw ttsRequestError(resp.status, detail, refusal);
+        }
 
-    // Persist the audio against the message it was enqueued for.
-    if (isKnownMessageId(messageId)) {
-        uploadAudio(currentChatRoom, messageId, data.audio_base64, "audio/wav")
-            .then(result => {
-                if (result && result.filename) {
-                    // Inject a playback button into the live chat bubble
-                    addAudioButtonToAssistantMessage(messageId, result.filename);
-                }
-            })
-            .catch(err => console.warn("Failed to persist TTS audio:", err));
-    } else {
-        // Should not happen with the current protocol (the "start" event
-        // always carries a message_id). Warn loudly so a server/frontend
-        // version mismatch is visible instead of silently dropping audio.
-        console.warn("fetchTTS: no message ID available; audio will play but not be persisted");
+        const data = await resp.json();
+        if (!data.audio_base64) return null;
+
+        // Persist the audio against the message it was enqueued for.
+        if (isKnownMessageId(messageId)) {
+            uploadAudio(currentChatRoom, messageId, data.audio_base64, "audio/wav")
+                .then(result => {
+                    if (result && result.filename) {
+                        // Inject a playback button into the live chat bubble
+                        addAudioButtonToAssistantMessage(messageId, result.filename);
+                    }
+                })
+                .catch(err => console.warn("Failed to persist TTS audio:", err));
+        } else {
+            // Should not happen with the current protocol (the "start" event
+            // always carries a message_id). Warn loudly so a server/frontend
+            // version mismatch is visible instead of silently dropping audio.
+            console.warn("fetchTTS: no message ID available; audio will play but not be persisted");
+        }
+
+        // Decode base64 to ArrayBuffer for playback
+        const binary = atob(data.audio_base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+
+        // Initialize AudioContext lazily (requires user gesture, which we have from the chat flow)
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+
+        return await audioCtx.decodeAudioData(bytes.buffer);
+    } finally {
+        // Settle or abort, the registry stops tracking this fetch — a
+        // settled controller must never be abortable by a later stop.
+        if (controller) ttsFetchAborts.delete(controller);
     }
-
-    // Decode base64 to ArrayBuffer for playback
-    const binary = atob(data.audio_base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-    }
-
-    // Initialize AudioContext lazily (requires user gesture, which we have from the chat flow)
-    if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-
-    return await audioCtx.decodeAudioData(bytes.buffer);
 }
 
 /**
