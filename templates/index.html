@@ -361,6 +361,13 @@
                                 </label>
                             </div>
                             <div class="form-row">
+                                <label class="settings-checkbox-label">
+                                    <input id="sf-tts-cancel-on-stop" type="checkbox">
+                                    <span>Cancel TTS generation when stopping</span>
+                                </label>
+                                <span class="field-hint">When on, the stop button cancels the current reply's pending and in-flight TTS work instead of only muting playback. Audio that already arrived stays persisted and replayable; the next prompt generates TTS as normal.</span>
+                            </div>
+                            <div class="form-row">
                                 <label for="sf-tts-server-type">Server Type</label>
                                 <input id="sf-tts-server-type" type="text" readonly class="form-input-readonly">
                             </div>
