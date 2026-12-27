@@ -84,7 +84,7 @@ your chats are sent in cleartext."
 
 ## UI-managed key
 
-**Status: implemented (Track B, 2026-12-26).** The original constraint —
+**Status: implemented (2026-12-26).** The original constraint —
 "API key is NEVER shown in the UI, cannot be viewed/changed at runtime" —
 is superseded: the key can now be managed from the LLM section of the
 Servers settings dialog. Everything else in this document (file format,

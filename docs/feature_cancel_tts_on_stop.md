@@ -131,9 +131,8 @@ cancelled with the handler implicitly; this makes it explicit.
 The LLM stream is NOT cancelled by stop: after the cancel, the response's
 tokens keep arriving from `/api/chat` and the sentence splitter keeps running;
 the enqueued gate is what keeps the stopped reply's sentences off the wire.
-Stop could plausibly abort the LLM stream too (the Captain's complaint was
-about TTS work, and the spec scoped this to TTS tasks only) — noted here for
-the merge card, not implemented.
+Stop could plausibly abort the LLM stream too, but this feature is scoped to
+TTS work only — noted here as a possible follow-up, not implemented.
 
 ## Tests
 
