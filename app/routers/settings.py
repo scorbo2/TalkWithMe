@@ -37,6 +37,7 @@ def _to_response(cfg: AppSettings) -> SettingsResponse:
             base_url=cfg.tts.base_url,
             timeout=cfg.tts.timeout,
             streaming=cfg.tts.streaming,
+            cancel_generation_on_stop=cfg.tts.cancel_generation_on_stop,
             parameters=cfg.tts.parameters,
         ),
         stt=STTSettingsResponse(
@@ -132,6 +133,7 @@ def update_settings(req: SettingsUpdateRequest):
             base_url=tts_base,
             timeout=req.tts.timeout,
             streaming=req.tts.streaming,
+            cancel_generation_on_stop=req.tts.cancel_generation_on_stop,
             parameters=req.tts.parameters,
         ),
         stt=STTConfig(
