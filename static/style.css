@@ -618,11 +618,15 @@ body[data-avatar-size="x-large"] {
 }
 
 /* One muted line under a reply whose streaming voice died (noteTtsUnavailable
-   -ForReply in tts.js). It is appended to the row's .bubble-content column,
+   -ForReply in tts.js), or whose TTS generation the stop click cancelled
+   (noteTtsCancelledForReply). Appended to the row's .bubble-content column,
    NOT to the row: .message-row is a flex row (avatar | content), so a direct
    row child renders beside the bubble as a squeezed third column. Muted, not
-   red: it reports "this reply has no audio", not a broken app. */
-.tts-note {
+   red: it reports "this reply has no audio", not a broken app. The cancel
+   note keeps its own class so the resilience suite's .tts-note voice-verdict
+   checks cannot false-positive on it. */
+.tts-note,
+.tts-cancel-note {
     font-size: 0.8rem;
     line-height: 1.4;
     margin-top: 6px;
