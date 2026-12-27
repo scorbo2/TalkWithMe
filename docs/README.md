@@ -20,6 +20,7 @@ Everything `AGENTS.md` does **not** cite is an original implementation plan: use
 "why is it shaped like this", **not** authoritative on current behaviour.
 
 - [feature_api_key.md](feature_api_key.md)
+- [feature_cancel_tts_on_stop.md](feature_cancel_tts_on_stop.md)
 - [feature_chat_persistence.md](feature_chat_persistence.md) — superseded in detail by
   `feature_persistence_path_safety.md`
 - [feature_chat_rooms.md](feature_chat_rooms.md)

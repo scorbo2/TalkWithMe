@@ -325,6 +325,19 @@ changing app/test code to match.
   sentence pipeline; the TTS fetch pipeline itself is untouched), and the mute is cleared by the
   next user prompt (exercised through the real `sendMessage()` with a stubbed SSE stream) or a
   manual replay click — an item whose playback start falls after the lift plays normally) -
+  `test_tts_cancel_on_stop.js` (plain Node, **not** part of pytest: the cancel-TTS-on-stop
+  option — `cancelTtsGenerationForCurrentReply()` in `static/tts.js`: with
+  `tts.cancel_generation_on_stop` ON, stop drops the stopped reply's queued sentences from all
+  three pipeline queues (other responders survive — the `belongsToMessage` rule), aborts its
+  in-flight `/api/tts` fetches through the per-message `ttsFetchAborts` registry (the
+  "AbortError" settles clean: no retry, no verdict note, no dangling replay button, and settled
+  fetches leave the registry), and the enqueue gate keeps post-cancel sentences off the wire —
+  while the gate needs BOTH the flag and the mute (the setting alone never gates a session's
+  first reply), the cancellation is not sticky (the real `sendMessage()` lifts it; arrived audio
+  stays persisted and replayable), and with the option OFF nothing changes: no fetch ever
+  carries an `AbortSignal` and later sentences still fetch + persist (the mute-only stop).
+  The server half — `/api/tts` cancelling its synthesis task when the client disconnects —
+  lives in `tests/test_tts_cancel_on_stop.py`) -
   `test_copy_button.js` (plain Node, **not** part of pytest: the per-message copy button —
   `addMessageActionButtons`/`copyableTextOf`/`copyMessageText`/`flashCopyButton`/`getAudioContainer`
   in `static/chat.js` plus `copyTextToClipboard` in `static/utils.js`: copy and delete are
