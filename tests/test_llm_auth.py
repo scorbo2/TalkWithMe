@@ -11,6 +11,7 @@ reads the real key file or the developer's environment.
 """
 
 import logging
+import os
 
 import pytest
 
@@ -237,3 +238,152 @@ class TestKeyNeverLogged:
             )
         else:
             assert f"LLM API key loaded from {llm_auth.KEY_FILENAME}" in caplog.text
+
+
+class TestSetAndClearLlmApiKey:
+    """The UI management path: set_llm_api_key / clear_llm_api_key /
+    llm_api_key_source. The conftest autouse fixture points
+    llm_auth._PROJECT_ROOT at tmp_path, so writes land there."""
+
+    def test_set_llm_api_key_writes_parseable_file(self, tmp_path):
+        # GIVEN the UI submits a new key,
+        llm_auth.set_llm_api_key("sk-ui-123")
+
+        # THEN the documented file format was written AND the next
+        # resolution returns exactly that key (round-trip):
+        text = (tmp_path / llm_auth.KEY_FILENAME).read_text(encoding="utf-8")
+        assert f"{llm_auth.KEY_FILENAME} = sk-ui-123" in text
+        assert llm_auth.get_llm_api_key() == "sk-ui-123"
+
+    def test_set_llm_api_key_file_is_owner_only_mode(self, tmp_path):
+        # GIVEN the UI stores a key,
+        llm_auth.set_llm_api_key("sk-ui-123")
+
+        # THEN the secret file is restricted to owner read/write (0600),
+        # not the default 0644/0664 the umask would otherwise give it:
+        import stat
+        mode = (tmp_path / llm_auth.KEY_FILENAME).stat().st_mode
+        assert stat.S_IMODE(mode) == 0o600
+
+    def test_set_llm_api_key_no_loose_permission_window_before_replace(self, tmp_path, monkeypatch):
+        # Hardening from gate t_54e47e41: the key file must never exist with
+        # loose permissions, not even microscopically. The old code wrote the
+        # key file with the umask (0644/0664) and THEN chmod'd it to 0600,
+        # leaving a window where the secret was group/world-readable.
+        import stat
+
+        observed = {}
+
+        real_replace = os.replace
+
+        def recording_replace(src, dst):
+            # Inspect the source file's mode at the moment it is about to
+            # become visible at the final path.
+            observed["mode"] = stat.S_IMODE(os.stat(src).st_mode)
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", recording_replace)
+        llm_auth.set_llm_api_key("sk-ui-123")
+
+        assert observed.get("mode") == 0o600, (
+            "the key file was swapped into place before its 0600 mode was set"
+        )
+
+    def test_set_llm_api_key_failure_leaves_no_temp_and_keeps_old_key(self, tmp_path, monkeypatch):
+        # The atomic-write pattern must not corrupt or half-overwrite:
+        # a failure before os.replace() leaves the previous key file intact
+        # and no stray temp file behind.
+        llm_auth.set_llm_api_key("sk-old")
+
+        def failing_replace(src, dst):
+            raise OSError("simulated disk failure")
+
+        monkeypatch.setattr(os, "replace", failing_replace)
+        with pytest.raises(OSError):
+            llm_auth.set_llm_api_key("sk-new")
+
+        assert (tmp_path / llm_auth.KEY_FILENAME).read_text(
+            encoding="utf-8"
+        ).count("sk-old") == 1
+        assert not (tmp_path / f"{llm_auth.KEY_FILENAME}.tmp").exists()
+
+    def test_set_llm_api_key_invalidates_cache_next_request_sees_it(self, monkeypatch):
+        # GIVEN a stale key cached from the environment:
+        monkeypatch.setenv(llm_auth.ENV_VAR_NAME, "sk-old")
+        assert llm_auth.get_llm_api_key() == "sk-old"
+        monkeypatch.delenv(llm_auth.ENV_VAR_NAME)
+
+        # WHEN the UI stores a different key,
+        llm_auth.set_llm_api_key("sk-new")
+
+        # THEN the next request sees the new key — no restart:
+        assert llm_auth.get_llm_api_key() == "sk-new"
+
+    def test_set_llm_api_key_stripsSurroundingWhitespace(self, tmp_path):
+        # GIVEN a pasted key with padding:
+        llm_auth.set_llm_api_key("  sk-padded  ")
+
+        # THEN the stored (and re-resolved) key has no padding:
+        assert llm_auth.get_llm_api_key() == "sk-padded"
+
+    @pytest.mark.parametrize("blank", ["", "   ", "\t"])
+    def test_set_llm_api_key_blank_raises(self, tmp_path, blank):
+        # GIVEN a blank submission,
+        with pytest.raises(ValueError):
+            llm_auth.set_llm_api_key(blank)
+        # THEN nothing was stored:
+        assert not (tmp_path / llm_auth.KEY_FILENAME).exists()
+
+    def test_set_llm_api_key_withLineBreaks_raises(self, tmp_path):
+        # GIVEN a key smuggling a line break (would corrupt the file
+        # format by injecting a second line):
+        with pytest.raises(ValueError):
+            llm_auth.set_llm_api_key("sk-bad\nllm_api_key = injected")
+        assert not (tmp_path / llm_auth.KEY_FILENAME).exists()
+
+    def test_clear_llm_api_key_removes_file_and_cache(self, tmp_path, monkeypatch):
+        # GIVEN a key stored via the UI,
+        llm_auth.set_llm_api_key("sk-gone")
+        assert llm_auth.get_llm_api_key() == "sk-gone"
+
+        # WHEN it is cleared,
+        llm_auth.clear_llm_api_key()
+
+        # THEN the file is gone AND the next request runs keyless:
+        assert not (tmp_path / llm_auth.KEY_FILENAME).exists()
+        monkeypatch.delenv(llm_auth.ENV_VAR_NAME, raising=False)
+        assert llm_auth.get_llm_api_key() is None
+
+    def test_clear_llm_api_key_without_file_is_safe(self, tmp_path):
+        # GIVEN no key file at all,
+        llm_auth.clear_llm_api_key()  # MUST NOT raise (no-op clear)
+        assert llm_auth.get_llm_api_key() is None
+
+    def test_llm_api_key_source_reports_env_file_or_none(self, tmp_path, monkeypatch):
+        # GIVEN no sources,
+        monkeypatch.delenv(llm_auth.ENV_VAR_NAME, raising=False)
+        assert llm_auth.llm_api_key_source() is None
+
+        # WHEN a file key is stored,
+        llm_auth.set_llm_api_key("sk-file")
+        # THEN the source is the file:
+        assert llm_auth.llm_api_key_source() == "file"
+
+        # WHEN the env var is also set (the precedence rule),
+        monkeypatch.setenv(llm_auth.ENV_VAR_NAME, "sk-env")
+        # THEN the source reports the env var — the UI must not offer to
+        # clear a key it cannot clear:
+        assert llm_auth.llm_api_key_source() == "env"
+
+    def test_set_and_clear_never_log_the_key_value(self, tmp_path, caplog):
+        # GIVEN a sentinel key,
+        sentinel = "sk-" "SENTINEL"
+
+        # WHEN it is stored and then cleared (the only UI paths that
+        # log about the key),
+        with caplog.at_level(logging.INFO):
+            llm_auth.set_llm_api_key(sentinel)
+            llm_auth.clear_llm_api_key()
+
+        # THEN the value never reached the log:
+        assert sentinel not in caplog.text

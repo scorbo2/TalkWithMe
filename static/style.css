@@ -1096,6 +1096,7 @@ body[data-avatar-size="x-large"] {
 }
 
 .form-row input[type="text"],
+.form-row input[type="password"],
 .form-row textarea {
     background: var(--bg-input);
     color: var(--text-primary);
@@ -1110,6 +1111,7 @@ body[data-avatar-size="x-large"] {
 }
 
 .form-row input[type="text"]:focus,
+.form-row input[type="password"]:focus,
 .form-row textarea:focus {
     border-color: var(--accent);
 }

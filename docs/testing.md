@@ -293,7 +293,13 @@ changing app/test code to match.
   (`harness_textContentAssignment_replacesEveryChildNode_theWayTheRealDomDoes`) — without it the
   badge test is vacuously green) - `test_tts_settings.js` (plain Node, **not** part of pytest: the
   dynamic TTS parameter section in `static/tts-params.js` + the TTS wiring in
-  `static/settings.js`) - `test_speaking_highlight.js` (plain Node, **not** part of pytest: the
+  `static/settings.js`) - `test_llm_api_key_ui.js` (plain Node, **not** part of pytest: the
+  UI-managed LLM API key wiring in `static/settings.js` — the status-endpoint load on open, the
+  password input that is never pre-filled, the `{configured, source}`-only status line (a
+  payload `value` field would never be rendered), the Clear-button visibility rules (hidden for
+  no-key and env source, shown for a file key), the save path (trimmed key PUT through the
+  dedicated endpoint only when non-blank, never riding `PUT /api/settings`), and the immediate
+  DELETE) - `test_speaking_highlight.js` (plain Node, **not** part of pytest: the
   speaking-bubble highlight — the playback queues in `static/tts.js` +
   `setSpeakingHighlight`/`playPersistedAudio` in `static/chat.js`) - `test_tts_resilience.js`
   (plain Node, **not** part of pytest: the streaming TTS client's resilience to an engine that
