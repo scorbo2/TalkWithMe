@@ -114,6 +114,25 @@ function cancelTtsGenerationForCurrentReply() {
             }
         }
     }
+    // Only note what was actually cancelled: a reply that finished its audio
+    // before the stop has nothing to explain, and a "cancelled" line under a
+    // fully voiced reply would be a lie.
+    if (isKnownMessageId(messageId) && hadPendingTtsWork(messageId)) {
+        noteTtsCancelledForReply(messageId);
+    }
+}
+
+/**
+ * Was there still TTS work owed for this message when the stop landed?
+ * Streaming replies may have an empty queue right now but more sentences
+ * coming (the LLM stream is still open) — that counts as pending work.
+ */
+function hadPendingTtsWork(messageId) {
+    if (!isKnownMessageId(messageId)) return false;
+    if (isStreaming) return true;
+    return ttsRequestQueue.some(item => belongsToMessage(item, messageId))
+        || audioBufferQueue.some(item => belongsToMessage(item, messageId))
+        || [...ttsFetchAborts.values()].some(owner => belongsToMessage({ messageId: owner }, messageId));
 }
 
 /**
@@ -453,33 +472,27 @@ function dropQueuedSentencesOfMessage(messageId) {
 }
 
 /**
- * One muted line under the reply whose audio died. The alternative is a
- * silently half-spoken reply plus a 422 in a console nobody opens; the
- * engine's own words ("...speech other than English / Chinese cannot be
- * cloned") are actionable.
+ * Insert one short muted line under a reply's bubble. Shared by the
+ * "voice unavailable" verdict note and the cancel-on-stop note
+ * (docs/feature_cancel_tts_on_stop.md) so both render with the same
+ * placement, styling, and guard behavior.
  *
  * Best-effort by design: a missing row (deleted mid-playback, room switched
  * away) or a stub DOM without createElement is not an error worth throwing
  * inside a fetch chain. Message IDs are server-issued UUIDs, so they are safe
  * inside the attribute selector unescaped.
  */
-function noteTtsUnavailableForReply(messageId, reason) {
+function insertTtsNote(messageId, text, className) {
+    const cls = className || "tts-note";
     if (!isKnownMessageId(messageId) || typeof document === "undefined" || !document.createElement) return;
     const row = typeof messagesEl !== "undefined" && messagesEl
         ? messagesEl.querySelector(`.message-row[data-message-id="${messageId}"]`)
         : null;
     if (!row || !row.appendChild) return;
-    // Anchor on the row's .bubble-content column, not on the row itself: the
-    // row is a flex ROW (avatar | content), so a direct child renders beside
-    // the bubble as a squeezed third column, not under it. This is also where
-    // .message-actions and .message-audio live.
     const content = row.querySelector(".bubble-content") || row;
     const note = document.createElement("div");
-    note.className = "tts-note";
-    note.textContent = `Voice unavailable for this reply: ${reason}`;
-    // Keep the line under the bubble text and above the copy/delete row: the
-    // same anchor getAudioContainer() uses, because insertBefore needs a direct
-    // child of the container and .message-actions is one.
+    note.className = cls;
+    note.textContent = text;
     const anchor = content.querySelector(".message-actions")
         || content.querySelector(".message-delete-btn");
     if (anchor) {
@@ -487,6 +500,26 @@ function noteTtsUnavailableForReply(messageId, reason) {
     } else {
         content.appendChild(note);
     }
+}
+
+/**
+ * The verdict note: the engine's own reason, under the reply the user asked
+ * for. Kept as a named wrapper so the existing suites' grep for it keeps
+ * passing and the wording stays in one place.
+ */
+function noteTtsUnavailableForReply(messageId, reason) {
+    insertTtsNote(messageId, `Voice unavailable for this reply: ${reason}`);
+}
+
+/**
+ * The cancel-on-stop note (docs/feature_cancel_tts_on_stop.md): shown under
+ * a reply whose TTS generation the stop click cancelled. The user stopped the
+ * voice deliberately; the note explains why the reply is silent and keeps the
+ * row from looking broken. No dangling replay button — nothing was fetched,
+ * so none exists.
+ */
+function noteTtsCancelledForReply(messageId) {
+    insertTtsNote(messageId, "TTS generation cancelled", "tts-cancel-note");
 }
 
 /**
