@@ -1038,16 +1038,17 @@ def test_the_tts_proxy_failure_exits_all_go_through_the_helper():
 
     A guard whose finder silently matches nothing is greener than the bug it
     was written for (the same reason tests/test_modal_backdrop.js self-checks
-    its modal scraper). Today tts_proxy() answers six failure bodies; the count
-    is asserted so a rename of JSONResponse, or the handler moving to another
-    module, fails HERE instead of quietly emptying the guard.
+    its modal scraper). Today tts_proxy() answers eight failure bodies; the
+    count is asserted so a rename of JSONResponse, or the handler moving to
+    another module, fails HERE instead of quietly emptying the guard.
     """
     nodes = _tts_proxy_json_response_nodes()
 
-    assert len(nodes) == 6, (
-        "expected 6 JSONResponse failure exits in tts_proxy() (404 unknown "
+    assert len(nodes) == 8, (
+        "expected 8 JSONResponse failure exits in tts_proxy() (404 unknown "
         f"persona, 400 no clip, 503 non-cloning engine, 503 unreadable clip, "
-        f"422 missing transcript, final verdict/hiccup), found {len(nodes)} at "
+        f"422 missing transcript, 499 disconnected-before-synthesis, 499 "
+        f"disconnected-mid-synthesis, final verdict/hiccup), found {len(nodes)} at "
         f"lines {sorted(node.lineno for node in nodes)}: update this count AND "
         "the refusal-key walk's labels together"
     )

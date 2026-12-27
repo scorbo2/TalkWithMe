@@ -11,7 +11,7 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.config import clean_base_url, get_personas, get_settings
@@ -35,6 +35,16 @@ from app.services.tts_client import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["tts"])
+
+# Disconnect-watch granularity for /api/tts synthesis (docs/
+# feature_cancel_tts_on_stop.md §7): how often the handler checks for a
+# client disconnect while the TTS engine is working. FastAPI does NOT
+# cancel the endpoint coroutine on disconnect — uvicorn only stops reading
+# and writing the connection — so without a watch, an aborted fetch would
+# leave the engine synthesizing to completion. 250 ms is the usual
+# trade-off: cancellation lands a fraction of a second after the abort,
+# and an idle synthesis costs one cheap receive-poll per quarter second.
+_DISCONNECT_POLL_S = 0.25
 
 # Engine statuses that mean "this will never be voiceable as configured":
 # 422 (this text has nothing the engine can speak) and 400 (this persona's
@@ -265,7 +275,7 @@ async def tts_capabilities(base_url: Optional[str] = Query(default=None, alias="
 
 
 @router.post("/api/tts")
-async def tts_proxy(req: TTSRequest):
+async def tts_proxy(req: TTSRequest, request: Request):
     """Proxy a synthesis request to the TTS server.
 
     Looks up the persona's reference audio and transcript, then calls
@@ -276,6 +286,12 @@ async def tts_proxy(req: TTSRequest):
     class tells the client whether its circuit breaker applies at all. A 4xx/5xx
     body WITHOUT that key was never this handler's answer (FastAPI rejected the
     request model, a proxy answered instead) — see _failure_body().
+
+    Disconnect cancellation (docs/feature_cancel_tts_on_stop.md §7): when the
+    client aborts the fetch (the stop button, with cancel-on-stop enabled),
+    the synthesis task is cancelled instead of running to completion, so the
+    TTS engine stops working on audio nobody will hear. The 499 response is
+    for logs and proxies only — an aborted client never reads it.
     """
     config = get_personas()
     persona = next((p for p in config.personas if p.name == req.persona_name), None)
@@ -343,13 +359,49 @@ async def tts_proxy(req: TTSRequest):
             content=_failure_body(refusal, REFUSAL_PERSONA_FILES),
         )
 
-    result = await synthesize(
+    # Server-side cancellation (docs/feature_cancel_tts_on_stop.md §7):
+    # FastAPI does not cancel this coroutine when the client disconnects —
+    # the handler would keep synthesizing audio nobody will hear. Check
+    # before starting, then watch the synthesis task: the moment the
+    # connection drops, the task is cancelled and the engine's work stops.
+    if await request.is_disconnected():
+        logger.info("TTS synthesis skipped: client disconnected before synthesis started")
+        return JSONResponse(
+            status_code=499,
+            content=_failure_body("Client disconnected before synthesis", None),
+        )
+
+    synth_task = asyncio.create_task(synthesize(
         text=req.text,
         reference_text=transcript,
         audio_base64=audio_b64,
         language=persona.reference_audio_language,
         persona_name=persona.name,
-    )
+    ))
+    try:
+        while True:
+            done, _ = await asyncio.wait({synth_task}, timeout=_DISCONNECT_POLL_S)
+            if done:
+                break
+            if await request.is_disconnected():
+                synth_task.cancel()
+                try:
+                    await synth_task
+                except asyncio.CancelledError:
+                    pass
+                logger.info("TTS synthesis cancelled: client disconnected mid-synthesis")
+                return JSONResponse(
+                    status_code=499,
+                    content=_failure_body("Client disconnected during synthesis", None),
+                )
+        result = synth_task.result()
+    finally:
+        # A created task is independent of this handler: if the handler is
+        # cancelled (server shutdown) or returns early, the synthesis must
+        # not keep running. The old inline `await synthesize(...)` was
+        # cancelled with the handler implicitly; this makes it explicit.
+        if not synth_task.done():
+            synth_task.cancel()
 
     if result.succeeded:
         return result.audio
