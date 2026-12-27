@@ -56,6 +56,24 @@ let isPlayingAudio = false;
 // prompt or a manual replay click.
 let audioPlaybackStopped = false;
 
+// Cancel-on-stop (docs/feature_cancel_tts_on_stop.md) — the saved
+// tts.cancel_generation_on_stop setting. When true, clicking stop ALSO
+// cancels the current response's TTS work (queued sentences dropped,
+// in-flight /api/tts fetches aborted, backend synthesis cancelled); when
+// false (the default) stop stays the original temporary mute. Applied at
+// page load (app.js loadGeneralSettings) and after every settings save
+// (settings.js submitSettings) — never edited at runtime on its own.
+let ttsCancelOnStop = false;
+
+// In-flight /api/tts fetches, registered ONLY while ttsCancelOnStop is
+// true: each fetch stores its AbortController here keyed by the message ID
+// it synthesizes for, so stopAudioPlayback() can abort exactly the stopped
+// response's fetches and leave other responders' in-flight work alone.
+// fetchTTS() removes its entry when the fetch settles. A Map rather than a
+// Set because the cancel is per-message (the same belongsToMessage rule
+// the voice-verdict path uses).
+const ttsFetchAborts = new Map();
+
 // Streaming TTS state
 let sentenceBuffer = "";
 let currentStreamingPersona = null;
@@ -217,6 +235,10 @@ const sfTtsInfo = document.getElementById("sf-tts-info");
 const sfTtsParams = document.getElementById("sf-tts-params");
 const sfTtsTimeout = document.getElementById("sf-tts-timeout");
 const sfTtsStreaming = document.getElementById("sf-tts-streaming");
+// Cancel-on-stop option (docs/feature_cancel_tts_on_stop.md): collected
+// into the PUT /api/settings tts section and applied to the ttsCancelOnStop
+// runtime flag on save.
+const sfTtsCancelOnStop = document.getElementById("sf-tts-cancel-on-stop");
 const sfTtsServerType = document.getElementById("sf-tts-server-type");
 
 // Settings form fields — STT

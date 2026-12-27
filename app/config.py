@@ -116,6 +116,13 @@ class TTSConfig(BaseModel):
     base_url: Optional[str] = None
     timeout: float = 60.0
     streaming: bool = False
+    # Stop-button integration (docs/feature_cancel_tts_on_stop.md): when
+    # true, clicking the stop button CANCELS the current response's TTS
+    # work — pending sentences are dropped, in-flight /api/tts fetches are
+    # aborted, and the backend aborts the synthesis it was mid-way through.
+    # False (the default) keeps the original mute-only stop design: audio
+    # keeps being fetched and persisted, it just never plays.
+    cancel_generation_on_stop: bool = False
     # Engine parameters, generically (TTS generification, plan T1): a name ->
     # value map for whatever the connected engine's /capabilities document
     # advertises. Deliberately UNtyped: values are validated at settings-save

@@ -227,6 +227,11 @@ class TTSSettingsRequest(BaseModel):
     base_url: str = Field(default="", min_length=0)
     timeout: float = Field(..., ge=5, le=300)
     streaming: bool = False
+    # Stop-button integration (docs/feature_cancel_tts_on_stop.md). Default
+    # False so a client that never heard of the field (an older frontend, a
+    # hand-built PUT) keeps the mute-only stop behaviour instead of silently
+    # opting into cancellation.
+    cancel_generation_on_stop: bool = False
     parameters: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -284,6 +289,11 @@ class TTSSettingsResponse(BaseModel):
     base_url: Optional[str] = None
     timeout: float
     streaming: bool
+    # Always present in the serialized payload so the frontend's runtime
+    # flag has one authoritative source (docs/feature_cancel_tts_on_stop.md)
+    # — see app.js's startup load and settings.js's save path. Defaulted
+    # (like base_url/parameters above) so direct constructions keep working.
+    cancel_generation_on_stop: bool = False
     parameters: Dict[str, Any] = Field(default_factory=dict)
 
 

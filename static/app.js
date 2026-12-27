@@ -30,7 +30,8 @@ async function init() {
 
 /**
  * Fetch general settings from the server. Gates the persona-name-mention
- * detection feature and applies the chat-bubble avatar size.
+ * detection feature, applies the chat-bubble avatar size, and applies the
+ * cancel-on-stop TTS option (docs/feature_cancel_tts_on_stop.md).
  */
 async function loadGeneralSettings() {
     try {
@@ -45,6 +46,14 @@ async function loadGeneralSettings() {
             // is what the stylesheet sizes avatars from, and setting it later
             // would flash the default size first.
             avatarSize = applyAvatarSize(data.general.avatar_size);
+        }
+        if (data.tts != null) {
+            // Cancel-on-stop runtime flag (docs/feature_cancel_tts_on_stop.md).
+            // Page-load application of the saved setting; the settings
+            // dialog's save path re-applies it from what it just saved.
+            // Default false (strict === true) keeps the pre-feature
+            // mute-only stop when the field is absent or falsy.
+            ttsCancelOnStop = data.tts.cancel_generation_on_stop === true;
         }
     } catch (err) {
         console.warn("Failed to load general settings, using defaults:", err);
