@@ -25,7 +25,7 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
 
 | Req | Status | Notes |
 |-----|--------|-------|
-| R1 per-item illuminator | in progress | State machine + ownership-token lighting + late-injection catch-up done & tested (chunk 2); the `.audio-item-active`/`.audio-item-paused` CSS across the four themes is chunk 4. |
+| R1 per-item illuminator | done | State machine + ownership-token lighting + late-injection catch-up (chunk 2) + `.audio-item-active`/`.audio-item-paused` CSS across all four themes via variables (chunk 4, CSS contract test). Row-level `.speaking` highlight untouched. |
 | R2 pause/play button | in progress | Transport state model + `AudioContext.suspend()/resume()` pause (frozen clock = same item, same offset) + all four binding interaction rules done & tested (chunk 2); the header pause/play button + icon swap is chunk 5. |
 | R3 skip-back/restart | done (logic) | `skipBack()`: first press restarts current, later presses step, head clamps with idempotent restart; press counter resets on natural new-item progression. Header button is chunk 5. |
 | R4 skip-forward | done (logic) | `skipForward()`: steps one item; tail clamp is a true idempotent no-op (track's choice, tested). Header button is chunk 5. |
@@ -133,6 +133,12 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   `dataset.audioFile` and call `requestAudioPlayback()`. Suite grows to **29 tests**
   (nav semantics, counter reset, paused nav, sequence click-through, mid-sequence
   cancel, gating, fallback). Full sweep: pytest **1153 passed**, Node **15/15**.
+- **Chunk 4 (illuminator CSS, R1/E2):** `--audio-item-glow` token defined in all four
+  theme blocks (dark/light/matrix/blues, alpha-tuned per accent); `.audio-play-btn.audio-item-active`
+  = accent background + glow (the speaking-highlight visual language at button scale,
+  variables only — no hard-coded colours); `.audio-item-paused` = dimmed pulsing accent
+  (E2) with a `prefers-reduced-motion` fallback. New CSS contract test in the playback
+  suite (four glow tokens, active/paused rules, keyframes, variable-only colours).
 
 ## Final evidence
 

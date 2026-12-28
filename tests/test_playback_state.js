@@ -810,3 +810,20 @@ test("startSequenceFromClick falls back to single-item replay for a buttonless r
     assert.equal(h.persistedCalls.length, 1);
     assert.equal(h.get("playbackState.phase"), "idle");
 });
+
+// --- R1/E2 CSS contract (chunk 4) ------------------------------------------
+
+test("style.css defines the illuminator in all four themes via variables only", () => {
+    const css = fs.readFileSync(path.join(STATIC_DIR, "style.css"), "utf8");
+    // One --audio-item-glow token per theme block: dark (:root), light,
+    // matrix, blues. A missing theme would fall back to the dark glow.
+    assert.equal((css.match(/--audio-item-glow:/g) || []).length, 4);
+    assert.ok(css.includes(".audio-play-btn.audio-item-active"));
+    assert.ok(css.includes(".audio-play-btn.audio-item-paused"));
+    assert.ok(css.includes("@keyframes audio-item-paused-pulse"));
+    // The active rule colours itself from theme variables only (R1:
+    // "no hard-coded colors") — accent background + glow token.
+    const activeRule = css.slice(css.indexOf(".audio-play-btn.audio-item-active"));
+    assert.ok(activeRule.includes("var(--accent)"));
+    assert.ok(activeRule.includes("var(--audio-item-glow)"));
+});
