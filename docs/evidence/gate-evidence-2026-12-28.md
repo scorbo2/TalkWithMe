@@ -1,5 +1,12 @@
 # Gate evidence — merged playback branch (task t_66cce004)
 
+> Placement: this lives in `docs/evidence/`, not `docs/` root, on purpose.
+> `tests/test_docs.py::test_every_design_doc_is_cited_by_agents_md_or_listed_as_a_plan`
+> scans `docs/*.md` (non-recursive) and requires every file there to be cited by
+> `AGENTS.md` or listed as a plan in `docs/README.md`. Gate evidence is a
+> point-in-time record, not a design doc, so it gets its own subdirectory —
+> which the non-recursive glob correctly does not treat as a design doc.
+
 - Date: 2026-12-28
 - Workspace: /home/llm/Program development projects/talkwithme-playback/merge
 - Branch: feature/play-playback-comprehensive
