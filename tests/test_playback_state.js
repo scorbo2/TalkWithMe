@@ -827,3 +827,52 @@ test("style.css defines the illuminator in all four themes via variables only", 
     assert.ok(activeRule.includes("var(--accent)"));
     assert.ok(activeRule.includes("var(--audio-item-glow)"));
 });
+
+// --- Chunk 5: header transport buttons (R2-R4, R8) --------------------------
+
+test("togglePausePlayback toggles pause/resume and is a no-op when idle", () => {
+    const h = createHarness();
+    h.run("noteLivePlaybackStart({ messageId: 'm1', buffer: { id: 's0' } });");
+    assert.equal(h.get("playbackState.phase"), "playing");
+    h.run("togglePausePlayback()");
+    assert.equal(h.get("playbackState.phase"), "paused");
+    h.run("togglePausePlayback()");
+    assert.equal(h.get("playbackState.phase"), "playing");
+    h.run("clearPlaybackTransport()");
+    h.run("togglePausePlayback()"); // idle: no-op, no throw
+    assert.equal(h.get("playbackState.phase"), "idle");
+});
+
+test("updateTransportButtonUI mirrors state: disabled idle, icon+title+E1 position active (R2/R8)", () => {
+    const h = createHarness();
+    h.run("updateTransportButtonUI()");
+    // Idle: all three disabled. The STOP button's own UI is updateStopButtonUI()'s
+    // alone (R7) — this function never touches it.
+    assert.equal(h.get("pausePlayBtn.disabled"), true);
+    assert.equal(h.get("skipBackBtn.disabled"), true);
+    assert.equal(h.get("skipForwardBtn.disabled"), true);
+    assert.equal(h.get("pausePlayBtn.innerHTML"), "\u23F8");
+
+    h.run("noteLivePlaybackStart({ messageId: 'm1', buffer: { id: 's0' } });");
+    h.run("noteLivePlaybackStart({ messageId: 'm1', buffer: { id: 's1' } });");
+    assert.equal(h.get("pausePlayBtn.disabled"), false);
+    assert.equal(h.get("skipBackBtn.disabled"), false);
+    assert.equal(h.get("skipForwardBtn.disabled"), false);
+    // E1 position tooltip, live-updated (sentence 2 of 2 at this point).
+    assert.equal(h.get("pausePlayBtn.title"), "Pause playback — sentence 2 of 2");
+    assert.equal(h.get("skipBackBtn.title"), "Previous sentence (restarts current) — sentence 2 of 2");
+    assert.equal(h.get("skipForwardBtn.title"), "Next sentence — sentence 2 of 2");
+    // R8: aria-label mirrors the title on every button.
+    assert.equal(h.get("pausePlayBtn['aria-label']"), h.get("pausePlayBtn.title"));
+    assert.equal(h.get("skipBackBtn['aria-label']"), h.get("skipBackBtn.title"));
+    assert.equal(h.get("skipForwardBtn['aria-label']"), h.get("skipForwardBtn.title"));
+
+    h.run("pausePlayback()");
+    assert.equal(h.get("pausePlayBtn.innerHTML"), "\u25B6"); // ▶ while paused
+    assert.equal(h.get("pausePlayBtn.title"), "Resume playback — sentence 2 of 2");
+    assert.equal(h.get("pausePlayBtn.disabled"), false); // paused stays enabled (R2)
+
+    h.run("clearPlaybackTransport()");
+    assert.equal(h.get("pausePlayBtn.disabled"), true); // back to disabled
+    assert.equal(h.get("pausePlayBtn.title"), "Pause playback"); // position gone
+});

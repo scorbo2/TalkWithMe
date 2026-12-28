@@ -278,27 +278,55 @@ function markIlluminatorPaused(paused) {
 }
 
 /**
+ * Pause/play button action (R2): playing → pause, paused → resume. No-op
+ * when no transport is active (the button is disabled then anyway).
+ */
+function togglePausePlayback() {
+    const tr = playbackState;
+    if (tr.phase === "playing") pausePlayback();
+    else if (tr.phase === "paused") resumePlayback();
+}
+
+/**
  * Transport-button enable/disable + the pause button's icon state, R2's
  * "mirror the stop button's enable/disable discipline": enabled iff
- * something is playing or paused. The three buttons are null until the
- * header markup exists (and in suites that never build them) — every
- * touch is null-guarded. The STOP button is deliberately NOT touched
- * here: its enable/disable stays updateStopButtonUI()'s alone (R7).
+ * something is playing or paused. The three buttons are null in suites
+ * that never build the header markup — every touch is null-guarded.
+ * The STOP button is deliberately NOT touched here: its enable/disable
+ * stays updateStopButtonUI()'s alone (R7).
  */
+
 function updateTransportButtonUI() {
     const tr = playbackState;
     const active = tr.phase !== "idle";
+    // E1 position tooltip: "sentence 3 of 7" while a transport is active,
+    // live-updated on every state change.
+    const position = active && tr.items.length > 0
+        ? ` — sentence ${tr.index + 1} of ${tr.items.length}`
+        : "";
     if (pausePlayBtn) {
         pausePlayBtn.disabled = !active;
         const paused = tr.phase === "paused";
         pausePlayBtn.innerHTML = paused ? "\u25B6" : "\u23F8";
-        pausePlayBtn.title = paused ? "Resume playback" : "Pause playback";
+        pausePlayBtn.title = (paused ? "Resume playback" : "Pause playback") + position;
         if (pausePlayBtn.setAttribute) {
             pausePlayBtn.setAttribute("aria-label", pausePlayBtn.title);
         }
     }
-    if (skipBackBtn) skipBackBtn.disabled = !active;
-    if (skipForwardBtn) skipForwardBtn.disabled = !active;
+    if (skipBackBtn) {
+        skipBackBtn.disabled = !active;
+        skipBackBtn.title = "Previous sentence (restarts current)" + position;
+        if (skipBackBtn.setAttribute) {
+            skipBackBtn.setAttribute("aria-label", skipBackBtn.title);
+        }
+    }
+    if (skipForwardBtn) {
+        skipForwardBtn.disabled = !active;
+        skipForwardBtn.title = "Next sentence" + position;
+        if (skipForwardBtn.setAttribute) {
+            skipForwardBtn.setAttribute("aria-label", skipForwardBtn.title);
+        }
+    }
 }
 
 /**

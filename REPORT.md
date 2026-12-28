@@ -26,9 +26,9 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
 | Req | Status | Notes |
 |-----|--------|-------|
 | R1 per-item illuminator | done | State machine + ownership-token lighting + late-injection catch-up (chunk 2) + `.audio-item-active`/`.audio-item-paused` CSS across all four themes via variables (chunk 4, CSS contract test). Row-level `.speaking` highlight untouched. |
-| R2 pause/play button | in progress | Transport state model + `AudioContext.suspend()/resume()` pause (frozen clock = same item, same offset) + all four binding interaction rules done & tested (chunk 2); the header pause/play button + icon swap is chunk 5. |
-| R3 skip-back/restart | done (logic) | `skipBack()`: first press restarts current, later presses step, head clamps with idempotent restart; press counter resets on natural new-item progression. Header button is chunk 5. |
-| R4 skip-forward | done (logic) | `skipForward()`: steps one item; tail clamp is a true idempotent no-op (track's choice, tested). Header button is chunk 5. |
+| R2 pause/play button | done | `togglePausePlayback()` + `#btn-pause-play` in the header (⏸/▶ icon swap, enabled while playing OR paused); R2's four binding interaction rules done & tested (chunk 2); header wiring chunk 5. |
+| R3 skip-back/restart | done | `skipBack()`: first press restarts current, later presses step, head clamps with idempotent restart; press counter resets on natural new-item progression. Header button `#btn-skip-back` wired. |
+| R4 skip-forward | done | `skipForward()`: steps one item; tail clamp is a true idempotent no-op (track's choice, tested). Header button `#btn-skip-forward` wired. |
 | R5 restart-full-sequence setting | done (plumbing + click mechanic) | Chunk 1 plumbing; chunk 3 added `requestAudioPlayback()`/`startSequenceFromClick()`/`runSequence()` — either setting ON starts the clicked bubble's sequence from the clicked item. |
 | R6 resume-from-selection setting | done (plumbing + click mechanic) | Chunk 1 plumbing; same click mechanic as R5 (D3). |
 | R7 Stop invariance | verified so far | Stop semantics untouched; `stopAudioPlayback` only *adds* a paused-state clear after the vanilla stop. All 14 pre-existing Node suites + 1153 pytest still green (chunk 2). Final re-verification at HEAD. |
@@ -139,6 +139,13 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   variables only — no hard-coded colours); `.audio-item-paused` = dimmed pulsing accent
   (E2) with a `prefers-reduced-motion` fallback. New CSS contract test in the playback
   suite (four glow tokens, active/paused rules, keyframes, variable-only colours).
+- **Chunk 5 (header transport buttons + a11y, R2-R4/R8):** `#btn-skip-back`,
+  `#btn-pause-play`, `#btn-skip-forward` in the header row at the spec's placement
+  `[⏮][⏸/▶][■][⏭][🔊]`, all `icon-btn` + `disabled` initially; `togglePausePlayback()`
+  wired; `updateTransportButtonUI()` extended with E1 position tooltips
+  ("— sentence 3 of 7", live-updated) and aria-label mirroring on all three; the
+  Stop button's UI stays `updateStopButtonUI()`'s alone (R7). Suite grows to
+  **32 tests**. Full sweep: pytest **1153 passed**, Node **15/15**.
 
 ## Final evidence
 

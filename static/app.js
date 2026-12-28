@@ -158,6 +158,18 @@ function setupEventListeners() {
 
     newChatBtn.addEventListener("click", newChat);
     stopAudioBtn.addEventListener("click", stopAudioPlayback);
+    // Transport buttons (spec R2-R4): refs live in state.js next to the
+    // stop button's; null-guarded because updateTransportButtonUI() treats
+    // them as optional until the markup exists.
+    if (typeof pausePlayBtn !== "undefined" && pausePlayBtn) {
+        pausePlayBtn.addEventListener("click", togglePausePlayback);
+    }
+    if (typeof skipBackBtn !== "undefined" && skipBackBtn) {
+        skipBackBtn.addEventListener("click", skipBack);
+    }
+    if (typeof skipForwardBtn !== "undefined" && skipForwardBtn) {
+        skipForwardBtn.addEventListener("click", skipForward);
+    }
     ttsToggleBtn.addEventListener("click", toggleTTS);
     micBtn.addEventListener("click", toggleMicrophone);
     themeSelectEl.addEventListener("change", () => {
