@@ -449,6 +449,20 @@
                             <span class="field-hint">Personas may save memories and see previously saved ones. Disabling pauses the feature globally without deleting any memories.</span>
                         </div>
                         <div class="form-row">
+                            <label class="settings-checkbox-label">
+                                <input id="gsf-playback-restart-full-sequence" type="checkbox">
+                                <span>Restart full playthrough sequence</span>
+                            </label>
+                            <span class="field-hint">Selecting a reply's play control starts that reply's full audio sequence (all items, in order) instead of a single item, cancelling whatever was playing or paused.</span>
+                        </div>
+                        <div class="form-row">
+                            <label class="settings-checkbox-label">
+                                <input id="gsf-playback-resume-from-selection" type="checkbox">
+                                <span>Stop playing and restart from where I select</span>
+                            </label>
+                            <span class="field-hint">Clicking a reply's play control stops whatever is playing and restarts playback from the selected item onward. Limited to the chat window you click in.</span>
+                        </div>
+                        <div class="form-row">
                             <label for="gsf-max-turns-for-context">Max Turns for Context <span class="field-hint">(1–50)</span></label>
                             <input id="gsf-max-turns-for-context" type="number" min="1" max="50" required>
                         </div>

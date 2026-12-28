@@ -267,12 +267,39 @@ class GeneralSettingsRequest(BaseModel):
     avatar_size: Optional[AvatarSize] = None
 
 
+class PlaybackSettingsRequest(BaseModel):
+    """Playback transport settings from the General settings dialog
+    (docs/spec-play-playback-comprehensive.md, R5/R6).
+
+    Section-level partial update: an ABSENT `playback` section in a PUT
+    keeps the current values (see update_settings in routers/settings.py)
+    — the same philosophy as the `general` section's field-level partial
+    update. When the section IS sent, both fields default to False so an
+    older client that never heard of them cannot accidentally enable a
+    feature that is off by default.
+    """
+    restart_full_sequence: bool = False
+    resume_from_selection: bool = False
+
+
+class PlaybackSettingsResponse(BaseModel):
+    """Playback settings for the frontend. Both keys are always present
+    so the frontend's runtime flags have one authoritative source."""
+    restart_full_sequence: bool
+    resume_from_selection: bool
+
+
 class SettingsUpdateRequest(BaseModel):
     """Full settings payload from the frontend settings editor."""
     llm: LLMSettingsRequest
     tts: TTSSettingsRequest
     stt: STTSettingsRequest
     general: GeneralSettingsRequest = GeneralSettingsRequest()
+    # None = keep the current playback section (partial update at section
+    # granularity, like `general` at field granularity). Dialogs that do
+    # not edit playback settings never send it; the General dialog always
+    # does, carrying both checkboxes.
+    playback: Optional[PlaybackSettingsRequest] = None
 
 
 class LLMSettingsResponse(BaseModel):
@@ -330,6 +357,7 @@ class SettingsResponse(BaseModel):
     tts: TTSSettingsResponse
     stt: STTSettingsResponse
     general: GeneralSettingsResponse
+    playback: PlaybackSettingsResponse
 
 
 class LLMApiKeySetRequest(BaseModel):

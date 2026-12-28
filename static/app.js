@@ -55,6 +55,15 @@ async function loadGeneralSettings() {
             // mute-only stop when the field is absent or falsy.
             ttsCancelOnStop = data.tts.cancel_generation_on_stop === true;
         }
+        if (data.playback != null) {
+            // Playback transport settings (docs/spec-play-playback-comprehensive.md).
+            // Page-load application of the saved settings; the General
+            // dialog's save path re-applies them from what it just saved.
+            // Default false (strict === true) keeps the pre-feature
+            // single-item replay when the field is absent or falsy.
+            playbackRestartFullSequence = data.playback.restart_full_sequence === true;
+            playbackResumeFromSelection = data.playback.resume_from_selection === true;
+        }
     } catch (err) {
         console.warn("Failed to load general settings, using defaults:", err);
     }

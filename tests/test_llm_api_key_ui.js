@@ -240,6 +240,7 @@ function settingsFixture(overrides = {}) {
         llm: { base_url: "http://llm.local:8080", model: "test-model", max_tokens: 1024, temperature: 0.8 },
         tts: { enabled: false, base_url: "", timeout: 120, streaming: true, parameters: {} },
         stt: { enabled: false, base_url: "", timeout: 30 },
+        playback: { restart_full_sequence: false, resume_from_selection: false },
         general: {
             max_persona_replies: 1,
             persona_name_mentions: true,

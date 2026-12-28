@@ -6,12 +6,13 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 
 from app import config as app_config
-from app.config import AppSettings, LLMSettings, STTConfig, TTSConfig
+from app.config import AppSettings, LLMSettings, PlaybackConfig, STTConfig, TTSConfig
 from app.models import (
     GeneralSettingsResponse,
     LLMApiKeySetRequest,
     LLMApiKeyStatusResponse,
     LLMSettingsResponse,
+    PlaybackSettingsResponse,
     SettingsResponse,
     SettingsUpdateRequest,
     STTSettingsResponse,
@@ -53,6 +54,10 @@ def _to_response(cfg: AppSettings) -> SettingsResponse:
             enable_persona_memories=cfg.general.enable_persona_memories,
             global_system_prompt=cfg.general.global_system_prompt,
             avatar_size=cfg.general.avatar_size,
+        ),
+        playback=PlaybackSettingsResponse(
+            restart_full_sequence=cfg.playback.restart_full_sequence,
+            resume_from_selection=cfg.playback.resume_from_selection,
         ),
     )
 
@@ -121,6 +126,15 @@ def update_settings(req: SettingsUpdateRequest):
         update=req.general.model_dump(exclude_none=True)
     )
 
+    # The playback section (docs/spec-play-playback-comprehensive.md R5/R6)
+    # is a partial update at SECTION granularity: an omitted section (None)
+    # keeps the current values, so a dialog that never edits playback
+    # settings (Servers, or an older General client) can never wipe it.
+    # The General settings dialog always sends it, carrying both checkboxes.
+    updated_playback = current.playback
+    if req.playback is not None:
+        updated_playback = PlaybackConfig(**req.playback.model_dump())
+
     updated = AppSettings(
         llm=LLMSettings(
             base_url=req.llm.base_url,
@@ -142,6 +156,7 @@ def update_settings(req: SettingsUpdateRequest):
             timeout=req.stt.timeout,
         ),
         general=updated_general,
+        playback=updated_playback,
         mcp=current.mcp,
     )
 
