@@ -7,6 +7,7 @@ personas.yaml.*
 !personas.yaml.example
 future*.md
 Personas/
+personas/
 chatrooms/
 chatrooms.yaml
 chatrooms.yaml.*
