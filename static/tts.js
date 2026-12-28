@@ -646,6 +646,13 @@ function startSequenceFromClick(playBtn, roomName, filename, row) {
         playPersistedAudio(roomName, filename, row);
         return;
     }
+    // A manual replay click ends the stop button's mute — this very
+    // sequence is the "user clicked a replay button" the mute yields to
+    // (same contract as playPersistedAudio in chat.js). Without this,
+    // stopAudioPlayback()'s mute-once early return would leave the stop
+    // button enabled-but-dead for the whole sequence: a Stop pressed
+    // mid-sequence would do nothing (visual QA defect D2, 2026-12-28).
+    audioPlaybackStopped = false;
     // Merged R5/R6 precedence (Track A design decision 3; spec V6): the
     // selection is where resume_from_selection starts; restart_full_sequence
     // alone restarts the bubble's FULL sequence from its first item; both ON

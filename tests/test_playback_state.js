@@ -866,6 +866,33 @@ test("startSequenceFromClick falls back to single-item replay for a buttonless r
     assert.equal(h.get("playbackState.phase"), "idle");
 });
 
+test("a sequence started while stop-muted lifts the mute so Stop still works mid-sequence", () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500; // keep the sequence mid-play for the assertions
+    buildSequenceRow(h, 3);
+    // Engage the stop mute first (vanilla stop semantics).
+    h.run("stopAudioPlayback()");
+    assert.equal(h.get("audioPlaybackStopped"), true);
+    h.run(`
+        playbackRestartFullSequence = true;
+        requestAudioPlayback(btns[1], "default", "a1.wav", row);
+    `);
+    // The sequence IS the "user clicked a replay button" the mute yields to
+    // (playPersistedAudio's contract, chat.js). Without the lift, stop-
+    // AudioPlayback()'s mute-once early return would leave an enabled-but-
+    // dead Stop button for the whole sequence (visual QA defect D2).
+    assert.equal(h.get("audioPlaybackStopped"), false);
+    assert.equal(h.get("playbackState.mode"), "sequence");
+    assert.equal(h.get("playbackState.phase"), "playing");
+    // With the mute lifted, Stop now actually stops the running sequence:
+    // it re-engages the mute AND clears the transport (session bump), so
+    // the sequence loop's session guard cannot resurrect it.
+    h.run("stopAudioPlayback()");
+    assert.equal(h.get("audioPlaybackStopped"), true);
+    assert.equal(h.get("playbackState.phase"), "idle");
+    assert.equal(h.get("activeAudioSources.size"), 0);
+});
+
 // --- R1/E2 CSS contract (chunk 4) ------------------------------------------
 
 test("style.css defines the illuminator in all four themes via variables only", () => {
