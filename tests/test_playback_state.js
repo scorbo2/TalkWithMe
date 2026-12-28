@@ -761,7 +761,61 @@ test("requestAudioPlayback: either setting ON starts a bubble sequence", () => {
     h.run("cancelActiveTransport()"); // cleanup: no floating source
 });
 
+test("merged R5/R6 precedence: restart-full-sequence alone starts the FULL sequence from item 0", () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500; // keep the sequence mid-play for the assertion
+    buildSequenceRow(h, 3);
+    h.run(`
+        playbackRestartFullSequence = true;
+        requestAudioPlayback(btns[1], "default", "a1.wav", row);
+    `);
+    assert.equal(h.persistedCalls.length, 0);
+    assert.equal(h.get("playbackState.mode"), "sequence");
+    // The click landed on item 1, but R5-alone restarts the bubble's FULL
+    // sequence from its first item (spec R5 bullet 1 + V6 "restarts full
+    // sequence"; Track A design decision 3).
+    assert.equal(h.get("playbackState.index"), 0);
+    assert.equal(h.get("playbackState.items.length"), 3);
+    assert.equal(h.get("playbackState.phase"), "playing");
+    h.run("cancelActiveTransport()"); // cleanup: no floating source
+});
+
+test("merged R5/R6 precedence: both ON -> the selection wins (clicked item)", () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500; // keep the sequence mid-play for the assertion
+    buildSequenceRow(h, 3);
+    h.run(`
+        playbackRestartFullSequence = true;
+        playbackResumeFromSelection = true;
+        requestAudioPlayback(btns[2], "default", "a2.wav", row);
+    `);
+    assert.equal(h.get("playbackState.mode"), "sequence");
+    // The clicked item is the more specific statement of user intent (R6),
+    // so it beats R5's full-sequence restart when both settings are ON.
+    assert.equal(h.get("playbackState.index"), 2);
+    h.run("cancelActiveTransport()"); // cleanup: no floating source
+});
+
 test("a sequence click plays from the clicked item through the tail, then retires", async () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 20;
+    buildSequenceRow(h, 3);
+    h.run(`
+        playbackResumeFromSelection = true;
+        requestAudioPlayback(btns[1], "default", "a1.wav", row);
+    `);
+    assert.equal(h.get("playbackState.index"), 1);
+    await waitUntil(() => h.get("playbackState.phase") === "idle");
+    // Items 1 and 2 played; item 0 (before the click) never did.
+    assert.equal(h.get("audioCtx.sources.length"), 2);
+    assert.notEqual(h.get("playbackState.mode"), "sequence"); // transport retired at the tail
+    assert.equal(h.get("document.querySelectorAll('.audio-item-active').length"), 0);
+    // The clicked bubble was highlighted for the sequence's duration.
+    assert.ok(h.speakingCalls.some((c) => c[0] === "begin" && c[1] === "m1"));
+    assert.ok(h.speakingCalls.some((c) => c[0] === "end" && c[1] === "m1"));
+});
+
+test("a restart-full-sequence click plays the bubble's FULL sequence from item 0, then retires", async () => {
     const h = createHarness();
     h.audioCtx.sourceDelayMs = 20;
     buildSequenceRow(h, 3);
@@ -769,10 +823,11 @@ test("a sequence click plays from the clicked item through the tail, then retire
         playbackRestartFullSequence = true;
         requestAudioPlayback(btns[1], "default", "a1.wav", row);
     `);
-    assert.equal(h.get("playbackState.index"), 1);
+    assert.equal(h.get("playbackState.index"), 0);
     await waitUntil(() => h.get("playbackState.phase") === "idle");
-    // Items 1 and 2 played; item 0 (before the click) never did.
-    assert.equal(h.get("audioCtx.sources.length"), 2);
+    // All 3 items played — the click landed on item 1, but R5-alone
+    // restarts the bubble's full sequence from its first item.
+    assert.equal(h.get("audioCtx.sources.length"), 3);
     assert.notEqual(h.get("playbackState.mode"), "sequence"); // transport retired at the tail
     assert.equal(h.get("document.querySelectorAll('.audio-item-active').length"), 0);
     // The clicked bubble was highlighted for the sequence's duration.
