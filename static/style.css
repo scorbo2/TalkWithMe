@@ -21,6 +21,8 @@
     --text-muted: #606070;
     --accent: #e94560;
     --accent-hover: #ff6b81;
+    /* R1 illuminator glow (theme accent, alpha-tuned for the dark bg). */
+    --audio-item-glow: rgba(233, 69, 96, 0.55);
     --bubble-user: #0f3460;
     --bubble-ai: #16213e;
     --bubble-user-speaking: #1a4a85;
@@ -49,6 +51,7 @@ body[data-theme="light"] {
     --text-muted: #6f7d97;
     --accent: #2f6fed;
     --accent-hover: #4d85f2;
+    --audio-item-glow: rgba(47, 111, 237, 0.45);
     --bubble-user: #d9e6ff;
     --bubble-ai: #ffffff;
     --bubble-user-speaking: #c2dbff;
@@ -66,6 +69,7 @@ body[data-theme="matrix"] {
     --text-muted: #4b9b4b;
     --accent: #35ff6c;
     --accent-hover: #6eff95;
+    --audio-item-glow: rgba(53, 255, 108, 0.5);
     --bubble-user: #0a2a10;
     --bubble-ai: #08220d;
     --bubble-user-speaking: #155221;
@@ -83,6 +87,7 @@ body[data-theme="blues"] {
     --text-muted: #8eb0db;
     --accent: #66b3ff;
     --accent-hover: #8cc8ff;
+    --audio-item-glow: rgba(102, 179, 255, 0.5);
     --bubble-user: #174073;
     --bubble-ai: #12335e;
     --bubble-user-speaking: #235a9c;
@@ -1741,6 +1746,42 @@ body[data-avatar-size="x-large"] {
 
 .audio-play-btn:active {
     transform: scale(0.95);
+}
+
+/* Per-item audio illuminator (spec R1): the play button of the item
+   currently sounding gets the theme accent background + glow — the same
+   visual language as the speaking-bubble highlight, at button scale.
+   Colour comes from theme variables only (--accent per theme, --audio-item-glow
+   defined next to each theme's --accent); no hard-coded colours here. */
+.audio-play-btn.audio-item-active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+    box-shadow: 0 0 8px var(--audio-item-glow);
+}
+
+/* E2 paused variant: dimmed + pulsing accent, so "paused" is never
+   confused with "stopped" (light off) or "still playing" (steady glow). */
+.audio-play-btn.audio-item-paused {
+    animation: audio-item-paused-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes audio-item-paused-pulse {
+    0%, 100% {
+        opacity: 0.85;
+        box-shadow: 0 0 8px var(--audio-item-glow);
+    }
+    50% {
+        opacity: 0.45;
+        box-shadow: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .audio-play-btn.audio-item-paused {
+        animation: none;
+        opacity: 0.6;
+    }
 }
 
 /* Wrapper for the per-message copy + delete buttons. The content containers

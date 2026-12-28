@@ -55,6 +55,15 @@ async function loadGeneralSettings() {
             // mute-only stop when the field is absent or falsy.
             ttsCancelOnStop = data.tts.cancel_generation_on_stop === true;
         }
+        if (data.playback != null) {
+            // Playback transport settings (docs/spec-play-playback-comprehensive.md).
+            // Page-load application of the saved settings; the General
+            // dialog's save path re-applies them from what it just saved.
+            // Default false (strict === true) keeps the pre-feature
+            // single-item replay when the field is absent or falsy.
+            playbackRestartFullSequence = data.playback.restart_full_sequence === true;
+            playbackResumeFromSelection = data.playback.resume_from_selection === true;
+        }
     } catch (err) {
         console.warn("Failed to load general settings, using defaults:", err);
     }
@@ -149,6 +158,18 @@ function setupEventListeners() {
 
     newChatBtn.addEventListener("click", newChat);
     stopAudioBtn.addEventListener("click", stopAudioPlayback);
+    // Transport buttons (spec R2-R4): refs live in state.js next to the
+    // stop button's; null-guarded because updateTransportButtonUI() treats
+    // them as optional until the markup exists.
+    if (typeof pausePlayBtn !== "undefined" && pausePlayBtn) {
+        pausePlayBtn.addEventListener("click", togglePausePlayback);
+    }
+    if (typeof skipBackBtn !== "undefined" && skipBackBtn) {
+        skipBackBtn.addEventListener("click", skipBack);
+    }
+    if (typeof skipForwardBtn !== "undefined" && skipForwardBtn) {
+        skipForwardBtn.addEventListener("click", skipForward);
+    }
     ttsToggleBtn.addEventListener("click", toggleTTS);
     micBtn.addEventListener("click", toggleMicrophone);
     themeSelectEl.addEventListener("change", () => {
@@ -172,6 +193,11 @@ async function newChat() {
         // POST /api/session/new clears both the in-memory session AND
         // the persisted files for the current room.
         await fetch("/api/session/new", { method: "POST" });
+        // Context switch (docs/spec-play-playback-comprehensive.md): the
+        // display below is wiped, so the transport state and the
+        // live-button ledger go with it. Sources/queues untouched —
+        // newChat never stopped audio.
+        resetPlaybackTransport();
         messagesEl.innerHTML = "";
         showEmptyState();
     } catch (err) {

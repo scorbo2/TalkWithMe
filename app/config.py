@@ -289,6 +289,24 @@ class GeneralConfig(BaseModel):
         return data
 
 
+class PlaybackConfig(BaseModel):
+    """Transport-control settings for the play & playback feature
+    (docs/spec-play-playback-comprehensive.md, R5/R6). Both default OFF,
+    which keeps the pre-feature behaviour byte for byte: single-item
+    replay clicks and the vanilla stop/pipeline.
+    """
+    # R5 — selecting a bubble's play control starts that bubble's FULL
+    # playthrough sequence (all of its audio items, in order, from the
+    # selection point) instead of a single item, cancelling whatever
+    # sequence is currently playing or paused.
+    restart_full_sequence: bool = False
+    # R6 — selecting anywhere in the chat window stops whatever is
+    # playing and restarts from the selected point (that bubble's audio,
+    # from the selected item forward). Selection is scoped to the chat
+    # window (room) it happens in.
+    resume_from_selection: bool = False
+
+
 class MCPServerConfig(BaseModel):
     """A single MCP server endpoint (SSE/HTTP transport only — no stdio)."""
     name: str
@@ -342,6 +360,7 @@ class AppSettings(BaseModel):
     tts: TTSConfig = TTSConfig()
     stt: STTConfig = STTConfig()
     general: GeneralConfig = GeneralConfig()
+    playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
     mcp: MCPConfig = Field(default_factory=MCPConfig)
 
 
@@ -488,6 +507,7 @@ def load_settings(path: Optional[Path] = None) -> AppSettings:
         tts=TTSConfig(**raw.get("tts", {})),
         stt=STTConfig(**raw.get("stt", {})),
         general=GeneralConfig(**raw.get("general", {})),
+        playback=PlaybackConfig(**raw.get("playback", {})),
         mcp=MCPConfig(**raw.get("mcp", {})),
     )
     return _settings_cache
@@ -620,6 +640,7 @@ def save_settings(config: AppSettings, path: Optional[Path] = None) -> None:
         "tts": config.tts.model_dump(exclude_none=False),
         "stt": config.stt.model_dump(exclude_none=False),
         "general": config.general.model_dump(exclude_none=False),
+        "playback": config.playback.model_dump(exclude_none=False),
         "mcp": config.mcp.model_dump(exclude_none=False),
     }
     yaml_io.save_yaml_file(target, raw)

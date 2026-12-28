@@ -65,6 +65,13 @@ function stopAudioPlayback() {
     // usual — the cancellation is not sticky. With the option OFF this is
     // the pre-feature mute-only stop, byte for byte.
     if (ttsCancelOnStop) cancelTtsGenerationForCurrentReply();
+    // R2 binding (docs/spec-play-playback-comprehensive.md): Stop
+    // additionally clears the paused state — after Stop, nothing is
+    // paused and a later replay starts fresh. The sources were stopped
+    // ABOVE, before the frozen clock was lifted, so this is never
+    // "resume then stops": the resume finds a stopped set and plays
+    // nothing. Idle transports (the pre-feature case) are a no-op.
+    clearPlaybackTransport();
 }
 
 /**
@@ -151,6 +158,574 @@ function stopAllAudioSources() {
             // The source ended naturally a moment ago: nothing left to stop.
             console.warn("stopAllAudioSources: source already ended:", err);
         }
+    }
+}
+
+/* ==========================================================================
+   Playback transport (docs/spec-play-playback-comprehensive.md, R1-R6)
+   ========================================================================== */
+
+/**
+ * The transport state (§2-E5). ONE active transport at a time:
+ *  - phase:   "idle" | "playing" | "paused"
+ *  - mode:    "live" (the sentences of a streaming reply) or "sequence"
+ *             (a bubble selected via an R5/R6 click); null when idle.
+ *  - items:   ordered sequence items. live: the DISTINCT buffers already
+ *             started for the message (skip-back walks this list);
+ *             sequence: {btnEl, filename, roomName} per bubble button.
+ *  - index:   position of the current item within items (-1 when none).
+ *  - session: incremented on every start/cancel. Every async guard (the
+ *             sequence loop, fetch continuations, nav polls) compares
+ *             against it, so a cancelled transport's stale callbacks are
+ *             harmless no-ops — the same trick the stop button uses with
+ *             the activeAudioSources set.
+ */
+const playbackState = {
+    phase: "idle",
+    mode: null,
+    messageId: null,
+    roomId: null,
+    items: [],
+    index: -1,
+    session: 0,
+};
+
+// Live-mode illuminator bookkeeping (R1): the replay buttons injected for
+// a message's sentences, in injection order (= sentence order), keyed by
+// message ID. NOT cleared per transport — a mute lift mid-drain resumes
+// the same message's sentences and must light the SAME button as before;
+// resetPlaybackTransport() (room switch / new chat) is the only clear.
+const liveButtons = new Map();
+
+// Ownership token for the illuminator: setIlluminator() hands one out,
+// clearIlluminatorFor() only clears when the token is still current, so
+// a playback ending late can never darken a NEWER playback's light.
+let illuminatorToken = 0;
+
+// The BufferSource the transport is currently playing (set by
+// playAudioSource, cleared by stopCurrentTransportSource). Skip/restart
+// navigation stops it to end the current item early; onended (natural or
+// stopped) is the single cleanup path, exactly as the stop button knows.
+let lastAudioSource = null;
+
+// Sequence navigation state (R3/R4). sequenceNavRequest is consumed by
+// the sequence loop / live queue chain; skipBackPresses counts presses
+// of the skip-back button within one operation (first press restarts the
+// current item, later presses step back — R3).
+let sequenceNavRequest = null;
+let skipBackPresses = 0;
+
+/**
+ * R1 illuminator: light `btnEl` as the item currently playing. Every
+ * other lit button goes dark first — "when the current item changes,
+ * the previous button's illumination is cleared". Returns an ownership
+ * token for clearIlluminatorFor().
+ */
+function setIlluminator(btnEl) {
+    clearIlluminator();
+    const token = ++illuminatorToken;
+    if (btnEl && btnEl.isConnected !== false) {
+        btnEl.classList.add("audio-item-active");
+    }
+    return token;
+}
+
+function clearIlluminator() {
+    illuminatorToken += 1; // invalidate any outstanding tokens
+    if (typeof document === "undefined" || !document.querySelectorAll) return;
+    for (const el of document.querySelectorAll(".audio-item-active, .audio-item-paused")) {
+        el.classList.remove("audio-item-active");
+        el.classList.remove("audio-item-paused");
+    }
+}
+
+function clearIlluminatorFor(token) {
+    if (token === illuminatorToken) clearIlluminator();
+}
+
+/**
+ * R2 pause: freeze the SHARED AudioContext. The current item stays at
+ * its exact position (same item, same offset — the Web Audio clock
+ * simply stops), and every queue chain waits: onended cannot fire on a
+ * frozen clock, so processAudioBufferQueue's await (and the sequence
+ * loop's) hold until resume. The fetch/persist pipeline keeps running
+ * (R2 binding: only playback freezes).
+ */
+function pausePlayback() {
+    const tr = playbackState;
+    if (tr.phase !== "playing") return;
+    tr.phase = "paused";
+    if (audioCtx && audioCtx.state === "running") audioCtx.suspend();
+    markIlluminatorPaused(true);
+    updateTransportButtonUI();
+}
+
+function resumePlayback() {
+    const tr = playbackState;
+    if (tr.phase !== "paused") return;
+    tr.phase = "playing";
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+    markIlluminatorPaused(false);
+    updateTransportButtonUI();
+}
+
+function markIlluminatorPaused(paused) {
+    if (typeof document === "undefined" || !document.querySelectorAll) return;
+    for (const el of document.querySelectorAll(".audio-item-active")) {
+        if (paused) el.classList.add("audio-item-paused");
+        else el.classList.remove("audio-item-paused");
+    }
+}
+
+/**
+ * Pause/play button action (R2): playing → pause, paused → resume. No-op
+ * when no transport is active (the button is disabled then anyway).
+ */
+function togglePausePlayback() {
+    const tr = playbackState;
+    if (tr.phase === "playing") pausePlayback();
+    else if (tr.phase === "paused") resumePlayback();
+}
+
+/**
+ * Transport-button enable/disable + the pause button's icon state, R2's
+ * "mirror the stop button's enable/disable discipline": enabled iff
+ * something is playing or paused. The three buttons are null in suites
+ * that never build the header markup — every touch is null-guarded.
+ * The STOP button is deliberately NOT touched here: its enable/disable
+ * stays updateStopButtonUI()'s alone (R7).
+ */
+
+function updateTransportButtonUI() {
+    const tr = playbackState;
+    const active = tr.phase !== "idle";
+    // E1 position tooltip: "sentence 3 of 7" while a transport is active,
+    // live-updated on every state change.
+    const position = active && tr.items.length > 0
+        ? ` — sentence ${tr.index + 1} of ${tr.items.length}`
+        : "";
+    if (pausePlayBtn) {
+        pausePlayBtn.disabled = !active;
+        const paused = tr.phase === "paused";
+        pausePlayBtn.innerHTML = paused ? "\u25B6" : "\u23F8";
+        pausePlayBtn.title = (paused ? "Resume playback" : "Pause playback") + position;
+        if (pausePlayBtn.setAttribute) {
+            pausePlayBtn.setAttribute("aria-label", pausePlayBtn.title);
+        }
+    }
+    if (skipBackBtn) {
+        skipBackBtn.disabled = !active;
+        skipBackBtn.title = "Previous sentence (restarts current)" + position;
+        if (skipBackBtn.setAttribute) {
+            skipBackBtn.setAttribute("aria-label", skipBackBtn.title);
+        }
+    }
+    if (skipForwardBtn) {
+        skipForwardBtn.disabled = !active;
+        skipForwardBtn.title = "Next sentence" + position;
+        if (skipForwardBtn.setAttribute) {
+            skipForwardBtn.setAttribute("aria-label", skipForwardBtn.title);
+        }
+    }
+}
+
+/**
+ * Clear the transport state WITHOUT touching the audio queues, the mute,
+ * or the sources themselves — for the callers that already stopped
+ * everything (Stop) or that must leave in-flight audio alone (a new user
+ * prompt resumes whatever was queued — existing semantics).
+ *
+ * The paused state is always cleared (R2 binding): a frozen context is
+ * resumed so LATER playback is audible. This is never "resume then
+ * stop": the caller stopped the sources BEFORE this ran (Stop), so the
+ * resumed clock finds nothing to play, and a resume that happens with no
+ * sources at all is silent by construction.
+ */
+function clearPlaybackTransport() {
+    const tr = playbackState;
+    const wasPaused = tr.phase === "paused";
+    tr.session += 1;
+    tr.phase = "idle";
+    tr.mode = null;
+    tr.messageId = null;
+    tr.roomId = null;
+    tr.items = [];
+    tr.index = -1;
+    sequenceNavRequest = null;
+    skipBackPresses = 0;
+    clearIlluminator();
+    if (wasPaused && audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+    updateTransportButtonUI();
+}
+
+/**
+ * Full teardown for an R5/R6 selection takeover (spec: "playback of the
+ * other (paused or playing) sequence is CANCELLED"): stop the current
+ * source, drop every queued/aborted piece of work belonging to the
+ * cancelled LIVE message so it cannot resume between the new sequence's
+ * items, and invalidate the session. Sequence-mode transports carry no
+ * pipeline work (their items are persisted files fetched on demand), so
+ * the queue drops are live-mode-only.
+ */
+function cancelActiveTransport() {
+    const tr = playbackState;
+    const wasPaused = tr.phase === "paused";
+    const cancelledMessageId = tr.messageId;
+    const wasLive = tr.mode === "live";
+    tr.session += 1;
+    sequenceNavRequest = null;
+    skipBackPresses = 0;
+    stopCurrentTransportSource();
+    if (wasLive && isKnownMessageId(cancelledMessageId)) {
+        for (const queue of [audioQueue, ttsRequestQueue, audioBufferQueue]) {
+            for (let i = queue.length - 1; i >= 0; i -= 1) {
+                if (belongsToMessage(queue[i], cancelledMessageId)) queue.splice(i, 1);
+            }
+        }
+        for (const [controller, owner] of [...ttsFetchAborts]) {
+            if (belongsToMessage({ messageId: owner }, cancelledMessageId)) {
+                try {
+                    controller.abort();
+                } catch (err) {
+                    console.warn("cancelActiveTransport: abort() failed:", err);
+                }
+            }
+        }
+    }
+    tr.phase = "idle";
+    tr.mode = null;
+    tr.messageId = null;
+    tr.roomId = null;
+    tr.items = [];
+    tr.index = -1;
+    clearIlluminator();
+    // A cancelled PAUSED transport hands the context to the NEW sequence
+    // that is about to start: it must play, so the freeze is lifted.
+    if (wasPaused && audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+    updateTransportButtonUI();
+}
+
+/** Stop the source the transport is currently playing (skip/nav). */
+function stopCurrentTransportSource() {
+    if (!lastAudioSource) return;
+    const source = lastAudioSource;
+    lastAudioSource = null;
+    try {
+        source.stop();
+    } catch (err) {
+        // Already ended/stopped a moment ago: nothing left to stop.
+    }
+}
+
+/**
+ * Register the live playback of one decoded sentence buffer (R1/R2/R3):
+ * called from processAudioBufferQueue right before the buffer starts.
+ * Establishes (or continues) the live transport for the sentence's
+ * message and lights that sentence's replay button.
+ */
+function noteLivePlaybackStart(item) {
+    const tr = playbackState;
+    const messageId = item.messageId;
+    if (!isKnownMessageId(messageId)) return;
+    // The same message this transport is already playing? Continue it.
+    // Anything else — a different message, or a cleared/idle transport
+    // (after a mute lift, a cancel, or a completed reply) — starts a new
+    // one: session++ invalidates every stale async guard at once.
+    const sameMessage = belongsToMessage({ messageId: tr.messageId }, messageId);
+    if (!(tr.mode === "live" && sameMessage && tr.phase !== "idle")) {
+        tr.session += 1;
+        tr.mode = "live";
+        tr.messageId = messageId;
+        tr.roomId = currentChatRoom;
+        tr.items = [];
+        tr.index = -1;
+    }
+    // A skip-back restart re-inserts an ALREADY-PLAYED buffer: same item,
+    // same position — identity match, not a new append.
+    let idx = -1;
+    for (let i = 0; i < tr.items.length; i += 1) {
+        if (tr.items[i].buffer === item.buffer) { idx = i; break; }
+    }
+    if (idx === -1) {
+        tr.items.push({ buffer: item.buffer });
+        idx = tr.items.length - 1;
+        // A NEW sentence starting by natural progression: the next
+        // skip-back press is a "first press" (restart) again. A restart
+        // re-insert (idx found above) must NOT reset — the press sequence
+        // is one operation until the item list itself moves on.
+        skipBackPresses = 0;
+    }
+    tr.index = idx;
+    tr.phase = "playing";
+    sequenceNavRequest = null;
+    updateTransportButtonUI();
+    // Illuminator: the button injected for THIS sentence ordinal — if the
+    // fetch pipeline has injected it yet (it can lag playback;
+    // noteLiveAudioButton() catches the late case up).
+    const buttons = liveButtons.get(messageId);
+    setIlluminator(buttons ? buttons[idx] || null : null);
+}
+
+/**
+ * R1 late-injection catch-up: a sentence's replay button is injected by
+ * fetchTTS AFTER its audio arrives, which can be after playback of an
+ * earlier sentence already started (pipelining). If the button being
+ * injected belongs to the sentence playing RIGHT NOW, light it at once;
+ * buttons for sentences that already passed or have not started stay
+ * dark — a passed item is not the current item.
+ */
+function noteLiveAudioButton(messageId, btnEl) {
+    if (!isKnownMessageId(messageId)) return;
+    let list = liveButtons.get(messageId);
+    if (!list) { list = []; liveButtons.set(messageId, list); }
+    list.push(btnEl);
+    const tr = playbackState;
+    const isLiveForMessage = tr.mode === "live"
+        && belongsToMessage({ messageId: tr.messageId }, messageId);
+    if (isLiveForMessage && tr.phase === "playing"
+            && tr.index === list.length - 1) {
+        setIlluminator(btnEl);
+    }
+}
+
+/**
+ * Retire a FINISHED live transport: its message's playback has drained
+ * and nothing more can arrive (no queued sentences, no in-flight fetch
+ * of its own, the LLM stream is not still feeding it). Called from
+ * processAudioBufferQueue's empty-queue path — the only moment every
+ * chain converges. Anything still pending keeps the transport alive; a
+ * late sentence simply restarts it via noteLivePlaybackStart().
+ */
+function maybeCompleteLiveTransport() {
+    const tr = playbackState;
+    if (tr.mode !== "live" || !isKnownMessageId(tr.messageId)) return;
+    if (ttsRequestQueue.length > 0 || audioBufferQueue.length > 0) return;
+    // The global isStreaming flag only counts while THIS message is the
+    // one still streaming; another reply streaming says nothing about it.
+    if (isStreaming && belongsToMessage({ messageId: currentAssistantMessageId },
+                                        tr.messageId)) return;
+    for (const owner of ttsFetchAborts.values()) {
+        if (belongsToMessage({ messageId: owner }, tr.messageId)) return;
+    }
+    clearPlaybackTransport();
+}
+
+/**
+ * Full context switch (room switch, new chat): the transport's buttons
+ * went away with the old display and its liveButtons entries point at
+ * detached nodes. Clears the state AND the button ledger — sources and
+ * queues are NOT touched (context switches never did; R6's scope limit
+ * is about selections, and a switch is not a selection).
+ */
+function resetPlaybackTransport() {
+    clearPlaybackTransport();
+    liveButtons.clear();
+}
+
+/* ==========================================================================
+   Sequence navigation (spec R3/R4) and bubble sequences (R5/R6 clicks)
+   ========================================================================== */
+
+/**
+ * Navigate the transport to `index` in either mode. The caller has
+ * already clamped (see skipBack/skipForward); this dispatches:
+ *  - live: re-queue the target buffer at the HEAD of audioBufferQueue (a
+ *    skip must play ahead of sentences the fetch pipeline already queued
+ *    behind the current one). noteLivePlaybackStart()'s buffer-identity
+ *    match keeps the index stable across the re-queue.
+ *  - sequence: drop a nav request for the frozen/awaiting runSequence
+ *    loop, consumed at its next loop head.
+ * While PAUSED both paths navigate and STAY paused (R2 binding): the
+ * bookkeeping and the illuminator move now; playback resumes only when
+ * the user resumes.
+ */
+function navigateTo(index) {
+    const tr = playbackState;
+    if (index < 0 || index >= tr.items.length) return; // clamp (R3/R4)
+    if (tr.mode === "live") liveNavTo(index);
+    else if (tr.mode === "sequence") sequenceNavTo(index);
+}
+
+function liveNavTo(index) {
+    const tr = playbackState;
+    stopCurrentTransportSource();
+    const item = tr.items[index];
+    tr.index = index;
+    const buttons = liveButtons.get(tr.messageId);
+    setIlluminator(buttons ? buttons[index] || null : null);
+    if (tr.phase === "paused") markIlluminatorPaused(true);
+    // Head of the queue: the skip target preempts fetched-but-unplayed
+    // sentences; they follow afterwards as the stream's own tail.
+    audioBufferQueue.unshift({ messageId: tr.messageId, buffer: item.buffer });
+    // While paused the chain is frozen on the deferred end — the unshifted
+    // target is picked up by the chain's own recursion when it resumes.
+    if (tr.phase !== "paused") processAudioBufferQueue();
+}
+
+function sequenceNavTo(index) {
+    const tr = playbackState;
+    stopCurrentTransportSource();
+    tr.index = index;
+    sequenceNavRequest = { session: tr.session, index };
+    setIlluminator(tr.items[index] ? tr.items[index].btnEl : null);
+    if (tr.phase === "paused") markIlluminatorPaused(true);
+    // The loop's current await resolves on the stop; at its next head it
+    // consumes the request (and, while paused, stays frozen until resume).
+}
+
+/**
+ * R3 skip-back: the FIRST press of an operation restarts the current item
+ * from the beginning; later presses step back one item; at the sequence
+ * head further presses restart the head item — idempotent, no wrap,
+ * no error (R3's clamp). The press counter resets when a NEW item starts
+ * playing by natural progression, so the next ⏮ is a "first press" again.
+ */
+function skipBack() {
+    const tr = playbackState;
+    if (tr.phase === "idle" || tr.index < 0) return;
+    skipBackPresses += 1;
+    const target = skipBackPresses === 1 ? tr.index : Math.max(0, tr.index - 1);
+    navigateTo(target);
+}
+
+/**
+ * R4 skip-forward: one item forward. At the sequence tail this clamps —
+ * an idempotent no-op (the track's choice; consistent and tested), no
+ * wrap, no cross-bubble jump. While paused: navigates and stays paused.
+ */
+function skipForward() {
+    const tr = playbackState;
+    if (tr.phase === "idle" || tr.index < 0) return;
+    skipBackPresses = 0;
+    const target = Math.min(tr.items.length - 1, tr.index + 1);
+    // Tail clamp: target === current index means "already at the tail" —
+    // an idempotent no-op, NOT a restart of the current item (R3's
+    // restart-at-head is deliberate; R4's clamp-at-tail is a no-op).
+    if (target === tr.index) return;
+    navigateTo(target);
+}
+
+/**
+ * Entry point for EVERY audio replay click (wired in chat.js). With both
+ * Chat Behaviour settings OFF this is exactly the old single-item replay
+ * (playPersistedAudio already carries the R2 paused-clear). With either
+ * ON (D3 in REPORT.md: the settings converge on one observable mechanic —
+ * their stated preconditions differ, the click behaviour does not), the
+ * click starts a bubble SEQUENCE: cancel whatever is playing (R6 "interrupt
+ * anything" / R5 restart) and play the clicked bubble's audio files from
+ * the clicked item through the sequence tail.
+ */
+function requestAudioPlayback(playBtn, roomName, filename, row) {
+    if (!playbackRestartFullSequence && !playbackResumeFromSelection) {
+        playPersistedAudio(roomName, filename, row);
+        return;
+    }
+    startSequenceFromClick(playBtn, roomName, filename, row);
+}
+
+/**
+ * Build a sequence transport from the clicked bubble's audio buttons
+ * (DOM order = sequence order) and start it at the clicked item. Falls
+ * back to the plain single-item replay when the row carries no buttons
+ * (defensive: the click always comes from one, but a fallback that plays
+ * SOMETHING beats a dead click).
+ */
+function startSequenceFromClick(playBtn, roomName, filename, row) {
+    const buttons = row && row.querySelectorAll ? [...row.querySelectorAll(".audio-play-btn")] : [];
+    const startIndex = buttons.indexOf(playBtn);
+    if (startIndex === -1) {
+        playPersistedAudio(roomName, filename, row);
+        return;
+    }
+    // R6 "interrupt anything" / R5 restart: cancel the current transport
+    // (stops its source, drops the cancelled message's queue work).
+    cancelActiveTransport();
+    const tr = playbackState;
+    tr.session += 1;
+    tr.mode = "sequence";
+    tr.messageId = row && isKnownMessageId(row.dataset.messageId) ? row.dataset.messageId : null;
+    tr.roomId = roomName;
+    tr.items = buttons.map((btn) => ({
+        btnEl: btn,
+        filename: btn.dataset.audioFile,
+        roomName,
+    }));
+    tr.index = startIndex;
+    tr.phase = "playing";
+    skipBackPresses = 0;
+    sequenceNavRequest = null;
+    updateTransportButtonUI();
+    runSequence(tr.session, startIndex);
+}
+
+/** Fetch + decode one persisted sequence file (the replay-click path). */
+async function fetchSequenceItemBuffer(item) {
+    const url = getAudioUrl(item.roomName, item.filename);
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`Failed to fetch audio: HTTP ${resp.status}`);
+    const arrayBuffer = await resp.arrayBuffer();
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return audioCtx.decodeAudioData(arrayBuffer);
+}
+
+/**
+ * The sequence loop: play items[fromIndex] through the tail, one await at
+ * a time. Pause needs no special handling — the frozen clock holds the
+ * await exactly as it holds the live queue chain (D4). Cancellation is
+ * the session check: cancelActiveTransport() bumps it and the loop's
+ * next guard fails; every stale continuation is a no-op. Tail behaviour
+ * is R4's clamp: the loop simply ends (idempotent, no wrap).
+ */
+async function runSequence(session, fromIndex) {
+    const tr = playbackState;
+    const messageId = tr.messageId;
+    let index = fromIndex;
+    let litToken = -1;
+    let highlighted = false;
+    if (isKnownMessageId(messageId)) {
+        beginSpeaking(messageId);
+        highlighted = true;
+    }
+    while (tr.mode === "sequence" && tr.session === session) {
+        // A nav request (skip buttons) preempts natural progression.
+        let viaNav = false;
+        if (sequenceNavRequest && sequenceNavRequest.session === session) {
+            index = sequenceNavRequest.index;
+            sequenceNavRequest = null;
+            viaNav = true;
+        }
+        const item = tr.items[index];
+        if (!item) break; // tail clamp (R4): end, no wrap
+        tr.index = index;
+        updateTransportButtonUI();
+        litToken = setIlluminator(item.btnEl);
+        if (!viaNav) skipBackPresses = 0; // natural progression: next ⏮ is a first press
+        try {
+            const buffer = await fetchSequenceItemBuffer(item);
+            if (tr.mode !== "sequence" || tr.session !== session) break; // cancelled mid-fetch
+            await playAudioSource(buffer);
+        } catch (err) {
+            // A failed fetch/decode ends the sequence (warn + stop): the
+            // item is a persisted file that should exist; silently skipping
+            // it would jump the bubble's audio out of order.
+            console.warn("Sequence item playback failed:", err);
+            break;
+        }
+        index += 1;
+    }
+    clearIlluminatorFor(litToken);
+    if (highlighted && isKnownMessageId(messageId)) endSpeaking(messageId);
+    // Retire the transport only if it is still ours and NOT paused: a
+    // cancelled loop (session moved on) was already cleared by its
+    // canceller; a paused one waits for the user's resume/stop.
+    if (tr.mode === "sequence" && tr.session === session && tr.phase !== "paused") {
+        clearPlaybackTransport();
     }
 }
 
@@ -579,7 +1154,14 @@ async function processTTSRequests() {
  * the first buffer is ready.
  */
 async function processAudioBufferQueue() {
-    if (isPlayingAudioBuffer || audioBufferQueue.length === 0) return;
+    if (isPlayingAudioBuffer) return;
+    if (audioBufferQueue.length === 0) {
+        // Empty queue + nothing playing: the one moment every chain
+        // converges — retire a finished live transport so the transport
+        // buttons mirror reality (spec R1-R3 disabled-state discipline).
+        maybeCompleteLiveTransport();
+        return;
+    }
     isPlayingAudioBuffer = true;
 
     const item = audioBufferQueue.shift();
@@ -593,6 +1175,10 @@ async function processAudioBufferQueue() {
         setTimeout(processAudioBufferQueue, 0);
         return;
     }
+    // Transport state + per-item illuminator (spec R1/R2/R3): this
+    // sentence's playback belongs to the live transport; the restart
+    // re-insert path (skip-back) matches by buffer identity.
+    noteLivePlaybackStart(item);
     // Brighten the row while this sentence plays.
     beginSpeaking(item.messageId);
     try {
@@ -742,7 +1328,12 @@ async function fetchTTS(personaName, text, messageId) {
                 .then(result => {
                     if (result && result.filename) {
                         // Inject a playback button into the live chat bubble
-                        addAudioButtonToAssistantMessage(messageId, result.filename);
+                        const btn = addAudioButtonToAssistantMessage(messageId, result.filename);
+                        // R1 illuminator bookkeeping (spec): the button IS
+                        // this sentence's ordinal — injected here, in fetch
+                        // order, which is sentence order. noteLiveAudioButton()
+                        // lights it at once if its sentence is playing now.
+                        if (btn) noteLiveAudioButton(messageId, btn);
                     }
                 })
                 .catch(err => console.warn("Failed to persist TTS audio:", err));
@@ -794,12 +1385,14 @@ function playAudioSource(buffer, onEnd) {
             // Natural end and a stop() both land here: the set cleanup is
             // idempotent, and the button state is re-derived from the set.
             activeAudioSources.delete(source);
+            if (lastAudioSource === source) lastAudioSource = null;
             updateStopButtonUI();
             if (onEnd) onEnd();
             resolve();
         };
         source.start();
         activeAudioSources.add(source);
+        lastAudioSource = source;
         updateStopButtonUI();
     });
 }

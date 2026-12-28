@@ -52,6 +52,9 @@ clip-name allowlist), `docs/feature_mcp_support.md`, `docs/feature_persona_memor
 `docs/feature_stop_button.md`, `docs/feature_speaking_highlight.md`,
 `docs/helper_mime_to_extension.md`. Older `docs/feature_*.md` are the original implementation
 plans — useful for "why is it shaped like this", not authoritative on current behaviour.
+The binding implementation spec for the play & playback comprehensive feature (transport
+buttons, per-item illuminator, playback settings) is `docs/spec-play-playback-comprehensive.md`
+— requirements R1–R8, definitions §2, evidence gates §6.
 
 ## Testing — pytest, fully offline
 
@@ -117,6 +120,7 @@ Frontend suites are plain Node 20+, standalone, and deliberately **not** collect
 | the playback queues in `static/tts.js`, or `setSpeakingHighlight`/`beginSpeaking`/`endSpeaking`/`playPersistedAudio` in `static/chat.js` | `node tests/test_speaking_highlight.js` |
 | the stop button (`stopAudioPlayback`/`stopAllAudioSources`/`updateStopButtonUI`/`playAudioSource` in `static/tts.js`), or the mute clearing in `sendMessage`/`playPersistedAudio` (`static/chat.js`) | `node tests/test_stop_button.js` |
 | cancel-TTS-on-stop — `cancelTtsGenerationForCurrentReply`/`hadPendingTtsWork`/`noteTtsCancelledForReply`/`ttsFetchAborts` in `static/tts.js`, the `ttsCancelOnStop` gate in `static/app.js`/`static/settings.js`/`static/state.js`, the `cancel_generation_on_stop` setting in `app/models.py`/`app/config.py`, or the `/api/tts` client-disconnect guard in `app/routers/tts.py` | `node tests/test_tts_cancel_on_stop.js` |
+| playback comprehensive — the playback state machine (playbackState, sequence navigation, pause/resume, illuminator) in `static/tts.js`, the header transport buttons in `templates/index.html`, the `playbackRestartFullSequence`/`playbackResumeFromSelection` flags in `static/state.js`, or the `playback` settings in `app/config.py`/`app/models.py`/`app/routers/settings.py` | `node tests/test_playback_state.js` |
 | the sentence splitter (`extractSentences`/`isSentenceEnd`/`accumulateForTTS`, `NON_TERMINAL_ABBREVIATIONS`/`SENTENCE_BOUNDARY_RE` in `static/tts.js`) | `node tests/test_sentence_split.js` |
 | `generateMessageId()` in `static/utils.js`, or any new code that creates message IDs | `node tests/test_message_id.js` |
 | the per-message action buttons / live audio-button injection (`addMessageActionButtons`/`copyableTextOf`/`copyMessageText`/`flashCopyButton`/`getAudioContainer`/`addAudioButtonTo*Message` in `static/chat.js`, `copyTextToClipboard`/`legacyCopyToClipboard` in `utils.js`, `.message-actions`/`.message-copy-btn` in `style.css`) | `node tests/test_copy_button.js` |

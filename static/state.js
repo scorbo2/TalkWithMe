@@ -65,6 +65,15 @@ let audioPlaybackStopped = false;
 // (settings.js submitSettings) — never edited at runtime on its own.
 let ttsCancelOnStop = false;
 
+// Playback transport settings (docs/spec-play-playback-comprehensive.md,
+// R5/R6) — the saved playback.restart_full_sequence /
+// playback.resume_from_selection settings, applied at page load
+// (app.js loadGeneralSettings) and after every General-dialog save
+// (gen-settings.js). Both default false (strict === true): the
+// pre-feature single-item replay semantics stay byte for byte.
+let playbackRestartFullSequence = false;
+let playbackResumeFromSelection = false;
+
 // In-flight /api/tts fetches, registered ONLY while ttsCancelOnStop is
 // true: each fetch stores its AbortController here keyed by the message ID
 // it synthesizes for, so stopAudioPlayback() can abort exactly the stopped
@@ -265,3 +274,14 @@ const gsfGlobalSystemPrompt = document.getElementById("gsf-global-system-prompt"
 const gsfShowToolCalls = document.getElementById("gsf-show-tool-calls");
 const gsfEnablePersonaMemories = document.getElementById("gsf-enable-persona-memories");
 const gsfAvatarSize = document.getElementById("gsf-avatar-size");
+const gsfPlaybackRestartFullSequence = document.getElementById("gsf-playback-restart-full-sequence");
+const gsfPlaybackResumeFromSelection = document.getElementById("gsf-playback-resume-from-selection");
+
+// Header transport buttons (docs/spec-play-playback-comprehensive.md R2-R4).
+// Null until the header markup exists (and in the Node suites that never
+// build them) — updateTransportButtonUI() null-guards every touch. The
+// stop button's own ref/enable-disable discipline is deliberately untouched
+// (R7): these three never read or write stopAudioBtn.
+const pausePlayBtn = document.getElementById("btn-pause-play");
+const skipBackBtn = document.getElementById("btn-skip-back");
+const skipForwardBtn = document.getElementById("btn-skip-forward");
