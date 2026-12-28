@@ -27,10 +27,10 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
 |-----|--------|-------|
 | R1 per-item illuminator | in progress | State machine + ownership-token lighting + late-injection catch-up done & tested (chunk 2); the `.audio-item-active`/`.audio-item-paused` CSS across the four themes is chunk 4. |
 | R2 pause/play button | in progress | Transport state model + `AudioContext.suspend()/resume()` pause (frozen clock = same item, same offset) + all four binding interaction rules done & tested (chunk 2); the header pause/play button + icon swap is chunk 5. |
-| R3 skip-back/restart | pending | Buffer-identity restart path already exercised by the state-model tests; the button + clamp-at-head logic is chunk 3. |
-| R4 skip-forward | pending | Chunk 3. |
-| R5 restart-full-sequence setting | done (backend+frontend plumbing) | Chunk 1; the click behaviour that consumes it is chunks 3/5. |
-| R6 resume-from-selection setting | done (backend+frontend plumbing) | Chunk 1; the click behaviour that consumes it is chunks 3/5. |
+| R3 skip-back/restart | done (logic) | `skipBack()`: first press restarts current, later presses step, head clamps with idempotent restart; press counter resets on natural new-item progression. Header button is chunk 5. |
+| R4 skip-forward | done (logic) | `skipForward()`: steps one item; tail clamp is a true idempotent no-op (track's choice, tested). Header button is chunk 5. |
+| R5 restart-full-sequence setting | done (plumbing + click mechanic) | Chunk 1 plumbing; chunk 3 added `requestAudioPlayback()`/`startSequenceFromClick()`/`runSequence()` — either setting ON starts the clicked bubble's sequence from the clicked item. |
+| R6 resume-from-selection setting | done (plumbing + click mechanic) | Chunk 1 plumbing; same click mechanic as R5 (D3). |
 | R7 Stop invariance | verified so far | Stop semantics untouched; `stopAudioPlayback` only *adds* a paused-state clear after the vanilla stop. All 14 pre-existing Node suites + 1153 pytest still green (chunk 2). Final re-verification at HEAD. |
 | R8 styling & a11y | pending | Chunk 4 (CSS) + chunk 5 (button a11y attrs). |
 
@@ -71,6 +71,12 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   loadable without tts.js (the pre-existing `test_copy_button.js` sandbox loads
   chat.js alone; a call into tts.js from chat.js broke it, caught by the suite, fixed
   by moving the call).
+- **D7 — nav clamp asymmetry (R3 vs R4)**: at the sequence HEAD, skip-back restarts
+  the head item (spec: "further presses restart the first item"); at the TAIL,
+  skip-forward is a true no-op (spec offers "idempotent no-op or disabled" — the
+  track chose no-op, enabled button, tested). The skip-back press counter resets only
+  when a NEW item starts by natural progression — a restart re-insert must not reset
+  it, or the "first press restarts, later presses step" sequence would break.
 
 ## Known gaps / proposed deviations
 
@@ -113,6 +119,20 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   frozen-clock pause chain, all R2 bindings, illuminator tokens, completion rules,
   context switches). Full sweep: pytest **1153 passed**, Node **15/15 suites** (14
   pre-existing untouched + new).
+- **Chunk 3 (sequence navigation + bubble sequences):** `skipBack()`/`skipForward()`
+  with R3's restart-first-press + head clamp and R4's idempotent no-op tail clamp (the
+  press counter resets only on natural new-item progression, so a restart does not
+  break the press sequence); `navigateTo()` dispatches live (unshift target buffer to
+  the queue head — a skip preempts fetched-but-unplayed sentences) vs sequence (nav
+  request consumed at the loop head); paused navigation moves the position and STAYS
+  paused (R2). Bubble sequences: `requestAudioPlayback()` (settings-gated click entry
+  — OFF keeps the old single-item replay), `startSequenceFromClick()` (builds items
+  from the clicked row's `.audio-play-btn` buttons in DOM order, starts at the clicked
+  item), `runSequence()` (fetch→decode→play loop; pause = frozen clock, cancellation =
+  session guard, tail = end). All four replay-click sites in chat.js now carry
+  `dataset.audioFile` and call `requestAudioPlayback()`. Suite grows to **29 tests**
+  (nav semantics, counter reset, paused nav, sequence click-through, mid-sequence
+  cancel, gating, fallback). Full sweep: pytest **1153 passed**, Node **15/15**.
 
 ## Final evidence
 

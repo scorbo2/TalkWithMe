@@ -91,6 +91,22 @@ function makeFakeElement(id, registry) {
             child.parent = el;
             return child;
         },
+        // Descendant class scan, like the real DOM's querySelectorAll —
+        // startSequenceFromClick() walks a row's .audio-play-btn buttons.
+        querySelectorAll(sel) {
+            const classes = sel.split(",").map((s) => s.trim().replace(/^\./, ""));
+            const out = [];
+            const find = (node) => {
+                for (const child of node.children) {
+                    if (child.classList && classes.some((c) => child.classList.contains(c))) {
+                        out.push(child);
+                    }
+                    find(child);
+                }
+            };
+            find(el);
+            return out;
+        },
     };
     if (registry) registry.push(el);
     return el;
@@ -199,10 +215,19 @@ function createHarness() {
     const audioCtx = makeFakeAudioContext();
 
     const speakingCalls = [];
+    const persistedCalls = [];
     const sandbox = {
         console,
         document: documentStub,
-        fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+        // The sequence loop fetches persisted audio files (getAudioUrl
+        // paths) and decodes them; the settings-gating test watches
+        // whether requestAudioPlayback() fell back to single-item replay.
+        fetch: async () => ({
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => new ArrayBuffer(8),
+            json: async () => ({}),
+        }),
         atob: (s) => Buffer.from(s, "base64").toString("latin1"),
         requestAnimationFrame: () => 0,
         setTimeout,
@@ -225,6 +250,7 @@ function createHarness() {
         beginSpeaking: (id) => speakingCalls.push(["begin", id]),
         endSpeaking: (id) => speakingCalls.push(["end", id]),
         addAudioButtonToAssistantMessage: () => null,
+        playPersistedAudio: (...args) => persistedCalls.push(args),
     };
 
     vm.createContext(sandbox);
@@ -242,6 +268,7 @@ function createHarness() {
         elementById,
         audioCtx,
         speakingCalls,
+        persistedCalls,
         /** Evaluate an expression inside the app context. */
         get(expression) {
             return vm.runInContext(`(() => (${expression}))()`, sandbox);
@@ -564,4 +591,222 @@ test("cancelActiveTransport stops the source and drops the cancelled message's q
     // cancelTtsGenerationForCurrentReply: the map entry itself is removed
     // by the fetch's own (now-rejected) finally, asynchronously.
     assert.equal(h.get("ctrl.signal.aborted"), true);
+});
+test("new chat resets the transport without touching queues or sources", () => {
+    const h = createHarness();
+    h.run(`
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s0" } });
+        audioBufferQueue.push({ messageId: "m1", buffer: { id: "q" } });
+    `);
+    h.run("resetPlaybackTransport()");
+    assert.equal(h.get("playbackState.phase"), "idle");
+    assert.equal(h.get("liveButtons.size"), 0);
+    assert.equal(h.get("audioBufferQueue.length"), 1); // untouched
+});
+
+// --- R3/R4 sequence navigation (chunk 3) ----------------------------------
+
+test("R3 skip-back: first press restarts, later presses step, head clamps with restart", () => {
+    const h = createHarness();
+    h.run(`
+        noteLiveAudioButton("m1", document.createElement("button"));
+        noteLiveAudioButton("m1", document.createElement("button"));
+        noteLiveAudioButton("m1", document.createElement("button"));
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s0" } });
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s1" } });
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s2" } });
+        // Simulate the queue chain awaiting the current item: liveNavTo's
+        // processAudioBufferQueue() then only records the unshifted target.
+        isPlayingAudioBuffer = true;
+    `);
+    assert.equal(h.get("playbackState.index"), 2);
+    h.run("skipBack()"); // press 1: restart the current item (s2)
+    assert.equal(h.get("playbackState.index"), 2);
+    assert.equal(h.get("skipBackPresses"), 1);
+    assert.equal(h.get("audioBufferQueue[0].buffer.id"), "s2");
+    h.run("skipBack()"); // press 2: step back to s1
+    assert.equal(h.get("playbackState.index"), 1);
+    assert.equal(h.get("audioBufferQueue[0].buffer.id"), "s1");
+    h.run("skipBack()"); // press 3: step back to s0
+    assert.equal(h.get("playbackState.index"), 0);
+    assert.equal(h.get("audioBufferQueue[0].buffer.id"), "s0");
+    h.run("skipBack()"); // press 4: at the head — restart the head item (idempotent, no wrap)
+    assert.equal(h.get("playbackState.index"), 0);
+    assert.equal(h.get("audioBufferQueue[0].buffer.id"), "s0");
+    assert.equal(h.get("audioBufferQueue.length"), 4);
+});
+
+test("the skip-back press counter resets when a NEW sentence starts naturally", () => {
+    const h = createHarness();
+    h.run(`
+        isPlayingAudioBuffer = true;
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s0" } });
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s1" } });
+        skipBack(); // press 1: restart s1
+        skipBack(); // press 2: step to s0
+    `);
+    assert.equal(h.get("skipBackPresses"), 2);
+    // A new sentence starts by natural progression: the counter resets,
+    // so the next ⏮ is a "first press" (restart) again.
+    h.run(`noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s2" } })`);
+    assert.equal(h.get("skipBackPresses"), 0);
+    h.run("skipBack()");
+    assert.equal(h.get("playbackState.index"), 2); // restarted s2, NOT stepped to s1
+    assert.equal(h.get("skipBackPresses"), 1);
+});
+
+test("R4 skip-forward steps and clamps at the tail as a no-op", () => {
+    const h = createHarness();
+    h.run(`
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s0" } });
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s1" } });
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s2" } });
+        isPlayingAudioBuffer = true;
+        skipBack(); skipBack(); skipBack(); // → step down to s0
+    `);
+    assert.equal(h.get("playbackState.index"), 0);
+    h.run("skipForward()");
+    assert.equal(h.get("playbackState.index"), 1);
+    h.run("skipForward()");
+    assert.equal(h.get("playbackState.index"), 2);
+    // Tail: idempotent no-op — no restart of the current item, no queue entry.
+    const lenBefore = h.get("audioBufferQueue.length");
+    h.run("skipForward()");
+    assert.equal(h.get("playbackState.index"), 2);
+    assert.equal(h.get("audioBufferQueue.length"), lenBefore);
+});
+
+test("navigation while paused moves the position and STAYS paused (R2 binding)", () => {
+    const h = createHarness();
+    h.run(`
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s0" } });
+        noteLivePlaybackStart({ messageId: "m1", buffer: { id: "s1" } });
+        pausePlayback();
+        skipBack(); skipBack(); // press 1 restarts s1, press 2 steps to s0
+    `);
+    assert.equal(h.get("playbackState.index"), 0);
+    h.run("skipForward()");
+    assert.equal(h.get("playbackState.phase"), "paused"); // stays paused
+    assert.equal(h.get("playbackState.index"), 1); // position moved
+    assert.equal(h.get("audioBufferQueue[0].buffer.id"), "s1"); // target queued for resume
+    assert.equal(h.get("audioCtx ? audioCtx.sources.length : 0"), 0); // nothing started: chain frozen
+});
+
+test("sequence navigation drops a request the loop consumes at its next head", () => {
+    const h = createHarness();
+    h.run(`
+        globalThis.b0 = document.createElement("button");
+        globalThis.b0.className = "audio-play-btn";
+        globalThis.b1 = document.createElement("button");
+        globalThis.b1.className = "audio-play-btn";
+        playbackState.mode = "sequence";
+        playbackState.messageId = "m1";
+        playbackState.items = [
+            { btnEl: b0, filename: "a0.wav", roomName: "default" },
+            { btnEl: b1, filename: "a1.wav", roomName: "default" },
+        ];
+        playbackState.index = 0;
+        playbackState.phase = "playing";
+        isPlayingAudioBuffer = true; // the loop's await is "busy"
+        skipForward();
+    `);
+    assert.equal(h.get("sequenceNavRequest.index"), 1);
+    assert.equal(h.get("playbackState.index"), 1); // bookkeeping moves immediately
+    assert.ok(h.get("b1.classList.contains('audio-item-active')")); // light follows
+});
+
+// --- Bubble sequences from replay clicks (R5/R6, chunk 3) ------------------
+
+function buildSequenceRow(h, count) {
+    h.run(`
+        globalThis.row = document.createElement("div");
+        row.dataset.messageId = "m1";
+        const container = document.createElement("div");
+        container.className = "message-audio";
+        row.appendChild(container);
+        globalThis.btns = [];
+        for (let i = 0; i < ${count}; i++) {
+            const b = document.createElement("button");
+            b.className = "audio-play-btn";
+            b.dataset.audioFile = "a" + i + ".wav";
+            container.appendChild(b);
+            btns.push(b);
+        }
+    `);
+}
+
+test("requestAudioPlayback: settings OFF keeps the old single-item replay", () => {
+    const h = createHarness();
+    buildSequenceRow(h, 3);
+    h.run(`requestAudioPlayback(btns[1], "default", "a1.wav", row)`);
+    assert.equal(h.persistedCalls.length, 1);
+    assert.equal(h.persistedCalls[0][0], "default");
+    assert.equal(h.persistedCalls[0][1], "a1.wav");
+    assert.equal(h.get("playbackState.phase"), "idle"); // no sequence transport
+});
+
+test("requestAudioPlayback: either setting ON starts a bubble sequence", () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500; // keep the sequence mid-play for the assertion
+    buildSequenceRow(h, 3);
+    h.run(`
+        playbackResumeFromSelection = true;
+        requestAudioPlayback(btns[1], "default", "a1.wav", row);
+    `);
+    assert.equal(h.persistedCalls.length, 0);
+    assert.equal(h.get("playbackState.mode"), "sequence");
+    assert.equal(h.get("playbackState.index"), 1); // starts at the CLICKED item
+    assert.equal(h.get("playbackState.items.length"), 3);
+    assert.equal(h.get("playbackState.phase"), "playing");
+    h.run("cancelActiveTransport()"); // cleanup: no floating source
+});
+
+test("a sequence click plays from the clicked item through the tail, then retires", async () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 20;
+    buildSequenceRow(h, 3);
+    h.run(`
+        playbackRestartFullSequence = true;
+        requestAudioPlayback(btns[1], "default", "a1.wav", row);
+    `);
+    assert.equal(h.get("playbackState.index"), 1);
+    await waitUntil(() => h.get("playbackState.phase") === "idle");
+    // Items 1 and 2 played; item 0 (before the click) never did.
+    assert.equal(h.get("audioCtx.sources.length"), 2);
+    assert.notEqual(h.get("playbackState.mode"), "sequence"); // transport retired at the tail
+    assert.equal(h.get("document.querySelectorAll('.audio-item-active').length"), 0);
+    // The clicked bubble was highlighted for the sequence's duration.
+    assert.ok(h.speakingCalls.some((c) => c[0] === "begin" && c[1] === "m1"));
+    assert.ok(h.speakingCalls.some((c) => c[0] === "end" && c[1] === "m1"));
+});
+
+test("cancelActiveTransport during a sequence stops it (session guard)", async () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500;
+    buildSequenceRow(h, 3);
+    h.run(`
+        playbackResumeFromSelection = true;
+        requestAudioPlayback(btns[0], "default", "a0.wav", row);
+    `);
+    // audioCtx is created lazily by the first fetch — guard the poll.
+    await waitUntil(() => h.get("audioCtx ? audioCtx.sources.length : 0") >= 1);
+    const started = h.get("audioCtx.sources.length");
+    h.run("cancelActiveTransport()");
+    await waitUntil(() => h.get("playbackState.phase") === "idle");
+    await sleep(80); // give a stale continuation every chance to run
+    assert.equal(h.get("audioCtx.sources.length"), started); // sequence did NOT advance
+    assert.equal(h.get("audioCtx.state"), "running"); // context never left the running state
+});
+
+test("startSequenceFromClick falls back to single-item replay for a buttonless row", () => {
+    const h = createHarness();
+    h.run(`
+        playbackRestartFullSequence = true;
+        const row = document.createElement("div");
+        const b = document.createElement("button");
+        b.className = "audio-play-btn"; // NOT a child of the row
+        requestAudioPlayback(b, "default", "a0.wav", row);
+    `);
+    assert.equal(h.persistedCalls.length, 1);
+    assert.equal(h.get("playbackState.phase"), "idle");
 });

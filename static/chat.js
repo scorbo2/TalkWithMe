@@ -799,7 +799,10 @@ function appendPersistedUserBubble(msg, roomName) {
             playBtn.className = "audio-play-btn";
             playBtn.innerHTML = "\u{1F501}"; // play icon
             playBtn.title = "Play audio";
-            playBtn.addEventListener("click", () => playPersistedAudio(roomName, filename, row));
+            // Sequence identity (spec R5/R6): the file this button plays,
+            // so a sequence click can walk the bubble's buttons in order.
+            playBtn.dataset.audioFile = filename;
+            playBtn.addEventListener("click", () => requestAudioPlayback(playBtn, roomName, filename, row));
             audioContainer.appendChild(playBtn);
         }
         wrapper.appendChild(audioContainer);
@@ -858,7 +861,9 @@ function appendPersistedAssistantBubble(msg, roomName) {
             playBtn.className = "audio-play-btn";
             playBtn.innerHTML = "\u{1F501}"; // 🔁 play icon
             playBtn.title = "Play audio";
-            playBtn.addEventListener("click", () => playPersistedAudio(roomName, filename, row));
+            // Sequence identity (spec R5/R6): the file this button plays.
+            playBtn.dataset.audioFile = filename;
+            playBtn.addEventListener("click", () => requestAudioPlayback(playBtn, roomName, filename, row));
             audioContainer.appendChild(playBtn);
         }
         content.appendChild(nameEl);
@@ -992,7 +997,9 @@ function addAudioButtonToAssistantMessage(messageId, filename) {
     playBtn.className = "audio-play-btn";
     playBtn.innerHTML = "\u{1F501}"; // play icon
     playBtn.title = "Play audio";
-    playBtn.addEventListener("click", () => playPersistedAudio(currentChatRoom, filename, row));
+    // Sequence identity (spec R5/R6): the file this button plays.
+    playBtn.dataset.audioFile = filename;
+    playBtn.addEventListener("click", () => requestAudioPlayback(playBtn, currentChatRoom, filename, row));
     audioContainer.appendChild(playBtn);
     // Returns the button so fetchTTS() can do the R1 illuminator
     // bookkeeping (noteLiveAudioButton) — the bookkeeping lives on the
@@ -1028,6 +1035,8 @@ function addAudioButtonToUserMessage(messageId, filename, retries = 3) {
     playBtn.className = "audio-play-btn";
     playBtn.innerHTML = "\u{1F501}"; // play icon
     playBtn.title = "Play audio";
-    playBtn.addEventListener("click", () => playPersistedAudio(currentChatRoom, filename, row));
+    // Sequence identity (spec R5/R6): the file this button plays.
+    playBtn.dataset.audioFile = filename;
+    playBtn.addEventListener("click", () => requestAudioPlayback(playBtn, currentChatRoom, filename, row));
     audioContainer.appendChild(playBtn);
 }

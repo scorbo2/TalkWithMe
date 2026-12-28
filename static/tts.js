@@ -425,11 +425,15 @@ function noteLivePlaybackStart(item) {
     if (idx === -1) {
         tr.items.push({ buffer: item.buffer });
         idx = tr.items.length - 1;
+        // A NEW sentence starting by natural progression: the next
+        // skip-back press is a "first press" (restart) again. A restart
+        // re-insert (idx found above) must NOT reset — the press sequence
+        // is one operation until the item list itself moves on.
+        skipBackPresses = 0;
     }
     tr.index = idx;
     tr.phase = "playing";
     sequenceNavRequest = null;
-    skipBackPresses = 0;
     updateTransportButtonUI();
     // Illuminator: the button injected for THIS sentence ordinal — if the
     // fetch pipeline has injected it yet (it can lag playback;
@@ -492,6 +496,209 @@ function maybeCompleteLiveTransport() {
 function resetPlaybackTransport() {
     clearPlaybackTransport();
     liveButtons.clear();
+}
+
+/* ==========================================================================
+   Sequence navigation (spec R3/R4) and bubble sequences (R5/R6 clicks)
+   ========================================================================== */
+
+/**
+ * Navigate the transport to `index` in either mode. The caller has
+ * already clamped (see skipBack/skipForward); this dispatches:
+ *  - live: re-queue the target buffer at the HEAD of audioBufferQueue (a
+ *    skip must play ahead of sentences the fetch pipeline already queued
+ *    behind the current one). noteLivePlaybackStart()'s buffer-identity
+ *    match keeps the index stable across the re-queue.
+ *  - sequence: drop a nav request for the frozen/awaiting runSequence
+ *    loop, consumed at its next loop head.
+ * While PAUSED both paths navigate and STAY paused (R2 binding): the
+ * bookkeeping and the illuminator move now; playback resumes only when
+ * the user resumes.
+ */
+function navigateTo(index) {
+    const tr = playbackState;
+    if (index < 0 || index >= tr.items.length) return; // clamp (R3/R4)
+    if (tr.mode === "live") liveNavTo(index);
+    else if (tr.mode === "sequence") sequenceNavTo(index);
+}
+
+function liveNavTo(index) {
+    const tr = playbackState;
+    stopCurrentTransportSource();
+    const item = tr.items[index];
+    tr.index = index;
+    const buttons = liveButtons.get(tr.messageId);
+    setIlluminator(buttons ? buttons[index] || null : null);
+    if (tr.phase === "paused") markIlluminatorPaused(true);
+    // Head of the queue: the skip target preempts fetched-but-unplayed
+    // sentences; they follow afterwards as the stream's own tail.
+    audioBufferQueue.unshift({ messageId: tr.messageId, buffer: item.buffer });
+    // While paused the chain is frozen on the deferred end — the unshifted
+    // target is picked up by the chain's own recursion when it resumes.
+    if (tr.phase !== "paused") processAudioBufferQueue();
+}
+
+function sequenceNavTo(index) {
+    const tr = playbackState;
+    stopCurrentTransportSource();
+    tr.index = index;
+    sequenceNavRequest = { session: tr.session, index };
+    setIlluminator(tr.items[index] ? tr.items[index].btnEl : null);
+    if (tr.phase === "paused") markIlluminatorPaused(true);
+    // The loop's current await resolves on the stop; at its next head it
+    // consumes the request (and, while paused, stays frozen until resume).
+}
+
+/**
+ * R3 skip-back: the FIRST press of an operation restarts the current item
+ * from the beginning; later presses step back one item; at the sequence
+ * head further presses restart the head item — idempotent, no wrap,
+ * no error (R3's clamp). The press counter resets when a NEW item starts
+ * playing by natural progression, so the next ⏮ is a "first press" again.
+ */
+function skipBack() {
+    const tr = playbackState;
+    if (tr.phase === "idle" || tr.index < 0) return;
+    skipBackPresses += 1;
+    const target = skipBackPresses === 1 ? tr.index : Math.max(0, tr.index - 1);
+    navigateTo(target);
+}
+
+/**
+ * R4 skip-forward: one item forward. At the sequence tail this clamps —
+ * an idempotent no-op (the track's choice; consistent and tested), no
+ * wrap, no cross-bubble jump. While paused: navigates and stays paused.
+ */
+function skipForward() {
+    const tr = playbackState;
+    if (tr.phase === "idle" || tr.index < 0) return;
+    skipBackPresses = 0;
+    const target = Math.min(tr.items.length - 1, tr.index + 1);
+    // Tail clamp: target === current index means "already at the tail" —
+    // an idempotent no-op, NOT a restart of the current item (R3's
+    // restart-at-head is deliberate; R4's clamp-at-tail is a no-op).
+    if (target === tr.index) return;
+    navigateTo(target);
+}
+
+/**
+ * Entry point for EVERY audio replay click (wired in chat.js). With both
+ * Chat Behaviour settings OFF this is exactly the old single-item replay
+ * (playPersistedAudio already carries the R2 paused-clear). With either
+ * ON (D3 in REPORT.md: the settings converge on one observable mechanic —
+ * their stated preconditions differ, the click behaviour does not), the
+ * click starts a bubble SEQUENCE: cancel whatever is playing (R6 "interrupt
+ * anything" / R5 restart) and play the clicked bubble's audio files from
+ * the clicked item through the sequence tail.
+ */
+function requestAudioPlayback(playBtn, roomName, filename, row) {
+    if (!playbackRestartFullSequence && !playbackResumeFromSelection) {
+        playPersistedAudio(roomName, filename, row);
+        return;
+    }
+    startSequenceFromClick(playBtn, roomName, filename, row);
+}
+
+/**
+ * Build a sequence transport from the clicked bubble's audio buttons
+ * (DOM order = sequence order) and start it at the clicked item. Falls
+ * back to the plain single-item replay when the row carries no buttons
+ * (defensive: the click always comes from one, but a fallback that plays
+ * SOMETHING beats a dead click).
+ */
+function startSequenceFromClick(playBtn, roomName, filename, row) {
+    const buttons = row && row.querySelectorAll ? [...row.querySelectorAll(".audio-play-btn")] : [];
+    const startIndex = buttons.indexOf(playBtn);
+    if (startIndex === -1) {
+        playPersistedAudio(roomName, filename, row);
+        return;
+    }
+    // R6 "interrupt anything" / R5 restart: cancel the current transport
+    // (stops its source, drops the cancelled message's queue work).
+    cancelActiveTransport();
+    const tr = playbackState;
+    tr.session += 1;
+    tr.mode = "sequence";
+    tr.messageId = row && isKnownMessageId(row.dataset.messageId) ? row.dataset.messageId : null;
+    tr.roomId = roomName;
+    tr.items = buttons.map((btn) => ({
+        btnEl: btn,
+        filename: btn.dataset.audioFile,
+        roomName,
+    }));
+    tr.index = startIndex;
+    tr.phase = "playing";
+    skipBackPresses = 0;
+    sequenceNavRequest = null;
+    updateTransportButtonUI();
+    runSequence(tr.session, startIndex);
+}
+
+/** Fetch + decode one persisted sequence file (the replay-click path). */
+async function fetchSequenceItemBuffer(item) {
+    const url = getAudioUrl(item.roomName, item.filename);
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`Failed to fetch audio: HTTP ${resp.status}`);
+    const arrayBuffer = await resp.arrayBuffer();
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return audioCtx.decodeAudioData(arrayBuffer);
+}
+
+/**
+ * The sequence loop: play items[fromIndex] through the tail, one await at
+ * a time. Pause needs no special handling — the frozen clock holds the
+ * await exactly as it holds the live queue chain (D4). Cancellation is
+ * the session check: cancelActiveTransport() bumps it and the loop's
+ * next guard fails; every stale continuation is a no-op. Tail behaviour
+ * is R4's clamp: the loop simply ends (idempotent, no wrap).
+ */
+async function runSequence(session, fromIndex) {
+    const tr = playbackState;
+    const messageId = tr.messageId;
+    let index = fromIndex;
+    let litToken = -1;
+    let highlighted = false;
+    if (isKnownMessageId(messageId)) {
+        beginSpeaking(messageId);
+        highlighted = true;
+    }
+    while (tr.mode === "sequence" && tr.session === session) {
+        // A nav request (skip buttons) preempts natural progression.
+        let viaNav = false;
+        if (sequenceNavRequest && sequenceNavRequest.session === session) {
+            index = sequenceNavRequest.index;
+            sequenceNavRequest = null;
+            viaNav = true;
+        }
+        const item = tr.items[index];
+        if (!item) break; // tail clamp (R4): end, no wrap
+        tr.index = index;
+        updateTransportButtonUI();
+        litToken = setIlluminator(item.btnEl);
+        if (!viaNav) skipBackPresses = 0; // natural progression: next ⏮ is a first press
+        try {
+            const buffer = await fetchSequenceItemBuffer(item);
+            if (tr.mode !== "sequence" || tr.session !== session) break; // cancelled mid-fetch
+            await playAudioSource(buffer);
+        } catch (err) {
+            // A failed fetch/decode ends the sequence (warn + stop): the
+            // item is a persisted file that should exist; silently skipping
+            // it would jump the bubble's audio out of order.
+            console.warn("Sequence item playback failed:", err);
+            break;
+        }
+        index += 1;
+    }
+    clearIlluminatorFor(litToken);
+    if (highlighted && isKnownMessageId(messageId)) endSpeaking(messageId);
+    // Retire the transport only if it is still ours and NOT paused: a
+    // cancelled loop (session moved on) was already cleared by its
+    // canceller; a paused one waits for the user's resume/stop.
+    if (tr.mode === "sequence" && tr.session === session && tr.phase !== "paused") {
+        clearPlaybackTransport();
+    }
 }
 
 /* ==========================================================================
