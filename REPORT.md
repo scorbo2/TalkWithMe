@@ -31,8 +31,8 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
 | R4 skip-forward | done | `skipForward()`: steps one item; tail clamp is a true idempotent no-op (track's choice, tested). Header button `#btn-skip-forward` wired. |
 | R5 restart-full-sequence setting | done (plumbing + click mechanic) | Chunk 1 plumbing; chunk 3 added `requestAudioPlayback()`/`startSequenceFromClick()`/`runSequence()` — either setting ON starts the clicked bubble's sequence from the clicked item. |
 | R6 resume-from-selection setting | done (plumbing + click mechanic) | Chunk 1 plumbing; same click mechanic as R5 (D3). |
-| R7 Stop invariance | verified so far | Stop semantics untouched; `stopAudioPlayback` only *adds* a paused-state clear after the vanilla stop. All 14 pre-existing Node suites + 1153 pytest still green (chunk 2). Final re-verification at HEAD. |
-| R8 styling & a11y | pending | Chunk 4 (CSS) + chunk 5 (button a11y attrs). |
+| R7 Stop invariance | verified | Stop semantics untouched; `stopAudioPlayback` only *adds* a paused-state clear after the vanilla stop. All 14 pre-existing Node suites + 1153 pytest green at final HEAD (evidence below). |
+| R8 styling & a11y | done | Illuminator CSS across all four themes (chunk 4); header buttons use the existing `.icon-btn` style, `disabled` states mirror the stop button's discipline, `title` + `aria-label` on all three (E1 position tooltips), no layout-affecting changes to the row. |
 
 ## Design decisions
 
@@ -90,6 +90,12 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
 - **Baseline discrepancy**: the card claims 1142 passed at base 5aa378a — confirmed —
   but the starting HEAD `545012c` (the spec commit itself) failed 2 doc tests (uncited
   spec, dangling REPORT.md reference). Fixed in Chunk 0/1; full green restored.
+- **Visual QA (spec §8, V1–V9) is Ava's merge gate, not executed here**: this track is
+  headless — browser-level verification (listening checks for V3's frozen-clock resume,
+  per-theme screenshots, click-through of every flow on :8001) could not run. Everything
+  beneath it is covered by the 32-test Node suite + 11 pytest settings tests + the
+  :8001 smoke test; the implementation was built to the §8 checklist (placements,
+  class names, icon glyphs, aria attributes all match it).
 
 ## Chunk log
 
@@ -146,7 +152,39 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   ("— sentence 3 of 7", live-updated) and aria-label mirroring on all three; the
   Stop button's UI stays `updateStopButtonUI()`'s alone (R7). Suite grows to
   **32 tests**. Full sweep: pytest **1153 passed**, Node **15/15**.
+- **Chunk 6 (verification + report):** live smoke test on **:8001** (never :8000):
+  app boots, `GET /api/settings` shows `playback` defaults `{false, false}`; a full
+  `PUT` persists `playback: {restart_full_sequence: true, resume_from_selection: true}`
+  to `settings.yaml`; **after a full server restart** `GET` returns the persisted
+  values (V6 persistence). The served page carries all three transport button ids.
+  Runtime artifacts (`settings.yaml`, seeded `Personas/`) are gitignored; tree clean.
+  Final full suites at HEAD: pytest **1153 passed**, Node **15/15**.
 
 ## Final evidence
 
-(pending — filled at completion)
+- **`git log --oneline 5aa378a..HEAD`** (non-empty, incremental per chunk):
+
+```
+4873ea4 feat: header transport buttons + a11y (R2-R4, R8)
+08c4670 feat: per-item audio illuminator CSS across all four themes (R1/E2)
+c08ce1c feat: sequence navigation + bubble sequences (R3/R4, R5/R6 click mechanic)
+427320f feat: playback transport state model + pause/resume (R1/R2 core)
+b3e3cdd feat: playback transport settings plumbing (R5/R6)
+545012c docs: spec for play & playback comprehensive feature (R1-R8, V1-V9 gates)
+```
+
+- **`git status --porcelain`**: empty (clean tree; `settings.yaml` + `Personas/`
+  smoke-test artifacts are gitignored).
+- **`git diff --stat 5aa378a..HEAD`**: 18 files, **+2348 / −9** — the code under test:
+  `static/tts.js` (+597), `tests/test_playback_state.js` (+878),
+  `tests/test_playback_settings.py` (+177), `app/config.py` (+21), `app/models.py`
+  (+28), `app/routers/settings.py` (+17/−2), `static/chat.js` (+36/−6),
+  `static/app.js` (+26), `static/state.js` (+20), `static/gen-settings.js` (+19),
+  `templates/index.html` (+22), `static/style.css` (+41), `static/chatrooms.js`
+  (+7), plus the two `settingsFixture()` claims and AGENTS.md/REPORT.md.
+- **Final suites at HEAD** (counts ≥ baseline 1142 pytest / 14 Node):
+  - pytest: **1153 passed** in ~5.1s, exit 0 (`.venv/bin/python -m pytest -p no:warnings`).
+  - Node: **15/15 suites passed** (`bash /tmp/node_sweep.sh` → "NODE SUITES: 15 passed, 0 failed");
+    the new suite is `tests/test_playback_state.js` (**32 tests**), AGENTS.md row present.
+- **Live smoke test (:8001)**: settings round-trip + restart persistence verified
+  (chunk 6 log above); the production :8000 instance was never touched.
