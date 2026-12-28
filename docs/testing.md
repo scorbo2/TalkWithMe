@@ -251,7 +251,12 @@ changing app/test code to match.
   outside the helper. The `ansi_codepage_io_default` fixture in `tests/conftest.py` is what makes
   this verifiable on a Linux/macOS runner: it injects `cp1252` as the default text encoding the
   way a Western Windows install has it, binary modes passed through untouched), one
-  `test_routers_*.py` per API router
+  `test_routers_*.py` per API router - `test_playback_settings.py` (the playback transport
+  settings of docs/spec-play-playback-comprehensive.md, R5/R6: `PlaybackConfig` defaults OFF so
+  pre-feature single-item replay is byte for byte unchanged, the PUT → `settings.yaml` → GET
+  round-trip through the existing mechanism, and the section contract — an ABSENT `playback`
+  section keeps current values (the Servers dialog and older clients can never wipe it) while a
+  SENT one fully replaces its two keys. The frontend half is `test_playback_state.js`)
 
 - one `test_routers_*.py` per API router
 
@@ -383,7 +388,19 @@ changing app/test code to match.
   "six modals" outlived a seventh — so a new modal gets every backdrop test automatically, while a
   modal added *without* its `installBackdropClose()` wiring fails the suite naming its element id
   (the scraper that builds the list has its own self-check test, because a scraper returning
-  nothing would make the per-modal loops vacuously green).)
+  nothing would make the per-modal loops vacuously green).) - `test_playback_state.js` (plain Node,
+  **not** part of pytest: the playback transport state machine of
+  docs/spec-play-playback-comprehensive.md — `static/state.js` + `static/tts.js`. ONE active
+  transport at a time (phase/mode/messageId/items/index/session, every start or cancel bumping
+  `session` so a new message takes over atomically); R2 pause as `AudioContext.suspend()` — the
+  frozen clock is what freezes playback, so the SAME item resumes at the SAME offset (the fake
+  audio context defers `onended` while suspended and flushes on resume, modelling exactly that);
+  the R2 bindings (Stop clears the paused state *before* the freeze lifts — never "resume then
+  stops"; a new user prompt and a replay click also clear it; pause never sets the stop mute);
+  the R1 illuminator (exactly one button lit per current item, an ownership token stopping a
+  late-ending playback from darkening a newer one, and a button injected mid-sentence lit only if
+  that sentence is current); and retirement of the live transport only when its message has
+  drained AND nothing more can arrive. The backend half is `test_playback_settings.py`.)
 
 Each of these runs standalone: `node tests/test_<name>.js` (Node 20+, no npm packages, no
 network). Every suite carries a header comment listing the invariants it locks; that header, not
