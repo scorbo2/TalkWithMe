@@ -10,23 +10,34 @@
 - Date: 2026-12-28
 - Workspace: /home/llm/Program development projects/talkwithme-playback/merge
 - Branch: feature/play-playback-comprehensive
-- Merged HEAD: 7111a81b6caba52494634636b9f0ee4a8a34b3f3
-- git status --porcelain: <empty — clean tree>
-- Fresh venv: /home/llm/.hermes/cache/scratch/twm-merge-gates-venv (Python 3.14.9; pins from requirements-dev.txt: fastapi 0.141.1, starlette 1.10.0, httpx 0.28.1, pydantic 2.13.5, pytest 9.2.0)
-- Production :8000 (talkwithme.service) and QA :8001 were NOT touched.
+- Merged (code) HEAD: `7111a81b6caba52494634636b9f0ee4a8a34b3f3` — the merge commit whose code both suites verify.
+- Verified-green commit: `27798647b50cfee53f5e67c676f1b1f9adb7b049` — both suites re-run from scratch here (pytest 1153 passed, Node 15/15, clean tree). This evidence content is committed on top of that commit; the merge→here delta is docs-only (evidence added, then relocated to `docs/evidence/`), so the code is identical to the merge.
+- `git status --porcelain`: empty — clean tree.
+- Fresh venv: `/home/llm/.hermes/cache/scratch/twm-merge-gates-venv` (Python 3.14.9; pins from `requirements-dev.txt`: fastapi 0.141.1, starlette 1.10.0, httpx 0.28.1, pydantic 2.13.5, pytest 9.2.0).
+- Production `:8000` (`talkwithme.service`) and QA `:8001` were NOT touched.
+
+## Verification history
+
+1. Both suites run green at the merge head `7111a81` (pytest 1153 passed; Node 15/15).
+2. Evidence committed at `docs/gate-evidence-2026-12-28.md` (`f1fda16`) — this tripped
+   `test_docs.py::test_every_design_doc_is_cited_by_agents_md_or_listed_as_a_plan`
+   (a new `docs/*.md` must be cited by AGENTS.md or listed as a plan).
+3. Fixed by relocating to `docs/evidence/` (`2779864`); re-ran BOTH suites from scratch:
+   pytest 1153 passed (exit 0), Node 15/15. Code identical to the merge.
 
 ## pytest — full suite
 
-Command: `<venv>/bin/python -m pytest` (cwd = repo root, pytest.ini)
+Command: `<venv>/bin/python -m pytest` (cwd = repo root, `pytest.ini`)
 
-**Result: 1153 passed, 6 warnings in 5.66s — exit 0.** ≥ 1142 baseline, zero failures, zero errors.
+**Result: 1153 passed, 6 warnings in 5.74s — exit 0.** ≥ 1142 baseline, zero failures, zero errors.
 
-Verbatim tail:
+(The 6 warnings are the documented third-party `StarletteDeprecationWarning` plus pre-existing
+fake-stream `RuntimeWarning`s in `tests/test_llm.py` — not failures; AGENTS.md sanctions the
+Starlette one explicitly.)
+
+Verbatim tail of the final run:
 
 ```
-........................................................................ [ 81%]
-........................................................................ [ 87%]
-........................................................................ [ 93%]
 ........................................................................ [ 99%]
 .                                                                        [100%]
 =============================== warnings summary ===============================
@@ -45,7 +56,7 @@ tests/test_llm.py::TestLlmClientHeaders::test_api_key_never_reaches_the_log
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-1153 passed, 6 warnings in 5.66s
+1153 passed, 6 warnings in 5.74s
 ```
 
 ## Node suites — all 15
@@ -54,7 +65,8 @@ Command: `node tests/test_<name>.js` for each suite (Node v26.9.0, standalone, n
 
 **Result: 15/15 suites passing, 0 failed, 354 total assertions.**
 
-> Note: the task body said 14/14; the merge added `tests/test_playback_state.js`, so there are 15 suites. All 15 are green (playback suite: 36/36).
+> Note: the task body said 14/14; the merge added `tests/test_playback_state.js`, so there are
+> 15 suites. All 15 are green (playback suite: 36/36).
 
 Per-suite summary (pass / fail / skipped):
 
@@ -76,7 +88,7 @@ Per-suite summary (pass / fail / skipped):
 | test_tts_settings | 91 | 0 | 0 |
 | test_voice_badge | 12 | 0 | 0 |
 
-Verbatim tail of tests/test_playback_state.js:
+Verbatim tail of `tests/test_playback_state.js` (final run):
 
 ```
 ℹ tests 36
@@ -86,5 +98,5 @@ Verbatim tail of tests/test_playback_state.js:
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1198.824648
+ℹ duration_ms 1199.337751
 ```
