@@ -883,6 +883,19 @@ test("style.css defines the illuminator in all four themes via variables only", 
     assert.ok(activeRule.includes("var(--audio-item-glow)"));
 });
 
+test("style.css paints every disabled-able topbar button (R8 visual obviousness)", () => {
+    const css = fs.readFileSync(path.join(STATIC_DIR, "style.css"), "utf8");
+    // One shared :disabled rule listing stop + the three transport
+    // buttons. A missing selector would leave that button looking
+    // clickable while disabled — the defect this test locks out (spec
+    // R8: "disabled states must be visually obvious"; R2: mirror the
+    // stop button's enable/disable discipline).
+    const m = css.match(/#btn-stop-audio:disabled\s*,\s*#btn-skip-back:disabled\s*,\s*#btn-pause-play:disabled\s*,\s*#btn-skip-forward:disabled\s*\{([^}]*)\}/);
+    assert.ok(m, "shared :disabled rule covers stop + three transport buttons");
+    assert.ok(m[1].includes("opacity: 0.35"));
+    assert.ok(m[1].includes("cursor: not-allowed"));
+});
+
 // --- Chunk 5: header transport buttons (R2-R4, R8) --------------------------
 
 test("togglePausePlayback toggles pause/resume and is a no-op when idle", () => {

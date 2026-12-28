@@ -189,11 +189,17 @@ html, body {
 }
 
 /*
- * The stop button is the only topbar button with a disabled state: JS
- * enables it exactly while some audio source is producing sound. The
- * muted state is painted the same way the mic button's is (0.35 opacity).
+ * The stop button and the three playback transport buttons share one
+ * disabled treatment (spec R2/R8): JS enables them exactly while a
+ * transport or audio source is active. The disabled state is painted the
+ * same way the mic button's is (0.35 opacity + not-allowed cursor) so a
+ * disabled button never looks clickable — R8: "disabled states must be
+ * visually obvious".
  */
-#btn-stop-audio:disabled {
+#btn-stop-audio:disabled,
+#btn-skip-back:disabled,
+#btn-pause-play:disabled,
+#btn-skip-forward:disabled {
     opacity: 0.35;
     cursor: not-allowed;
 }
