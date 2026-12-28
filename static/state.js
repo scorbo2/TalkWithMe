@@ -276,3 +276,12 @@ const gsfEnablePersonaMemories = document.getElementById("gsf-enable-persona-mem
 const gsfAvatarSize = document.getElementById("gsf-avatar-size");
 const gsfPlaybackRestartFullSequence = document.getElementById("gsf-playback-restart-full-sequence");
 const gsfPlaybackResumeFromSelection = document.getElementById("gsf-playback-resume-from-selection");
+
+// Header transport buttons (docs/spec-play-playback-comprehensive.md R2-R4).
+// Null until the header markup exists (and in the Node suites that never
+// build them) — updateTransportButtonUI() null-guards every touch. The
+// stop button's own ref/enable-disable discipline is deliberately untouched
+// (R7): these three never read or write stopAudioBtn.
+const pausePlayBtn = document.getElementById("btn-pause-play");
+const skipBackBtn = document.getElementById("btn-skip-back");
+const skipForwardBtn = document.getElementById("btn-skip-forward");

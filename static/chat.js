@@ -79,6 +79,11 @@ async function sendMessage() {
     // after the guards above so a send that never goes out keeps the mute.
     audioPlaybackStopped = false;
     updateStopButtonUI();
+    // R2 binding (docs/spec-play-playback-comprehensive.md): a new user
+    // prompt also clears the paused state — the new reply plays normally.
+    // Queues are NOT touched: the previous turn's queued audio resuming is
+    // the existing mute-clear semantics above.
+    clearPlaybackTransport();
 
     // Auto-select a persona if the user mentioned one by name in their message.
     // This runs before getWhoAnswers() so the "Selected persona" radio is
@@ -887,6 +892,12 @@ async function playPersistedAudio(roomName, filename, row) {
     // start while the fetch is in flight resumes as well.
     audioPlaybackStopped = false;
     updateStopButtonUI();
+    // R2 (docs/spec-play-playback-comprehensive.md): a replay click lifts
+    // any paused state — this playback must be audible, and a frozen
+    // context would swallow it. The paused transport's queues are NOT
+    // dropped (the mute-clear semantics above resume them); only the
+    // transport bookkeeping is cleared.
+    clearPlaybackTransport();
 
     const url = getAudioUrl(roomName, filename);
     const messageId = row ? row.dataset.messageId : null;
@@ -969,11 +980,11 @@ function addAudioButtonToAssistantMessage(messageId, filename) {
     const row = messagesEl.querySelector(`.message-row.assistant[data-message-id="${messageId}"]`);
     if (!row) {
         console.warn("addAudioButtonToAssistantMessage: no bubble found for message", messageId);
-        return;
+        return null;
     }
 
     const content = row.querySelector(".bubble-content");
-    if (!content) return;
+    if (!content) return null;
 
     const audioContainer = getAudioContainer(content);
 
@@ -983,6 +994,10 @@ function addAudioButtonToAssistantMessage(messageId, filename) {
     playBtn.title = "Play audio";
     playBtn.addEventListener("click", () => playPersistedAudio(currentChatRoom, filename, row));
     audioContainer.appendChild(playBtn);
+    // Returns the button so fetchTTS() can do the R1 illuminator
+    // bookkeeping (noteLiveAudioButton) — the bookkeeping lives on the
+    // tts.js side, so this file stays loadable without tts.js.
+    return playBtn;
 }
 
 /**

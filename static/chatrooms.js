@@ -200,6 +200,13 @@ function setupChatRoomEventListeners() {
 async function switchChatRoom(roomName) {
     currentChatRoom = roomName;
 
+    // Context switch (docs/spec-play-playback-comprehensive.md R6 scope):
+    // the old room's transport buttons are gone with the display below —
+    // clear the transport state and the live-button ledger. Sources and
+    // queues are untouched: switching rooms never stopped audio, and a
+    // switch is not a selection.
+    resetPlaybackTransport();
+
     // Clear chat panel momentarily
     messagesEl.innerHTML = "";
     showEmptyState();

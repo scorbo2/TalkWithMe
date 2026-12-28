@@ -181,6 +181,11 @@ async function newChat() {
         // POST /api/session/new clears both the in-memory session AND
         // the persisted files for the current room.
         await fetch("/api/session/new", { method: "POST" });
+        // Context switch (docs/spec-play-playback-comprehensive.md): the
+        // display below is wiped, so the transport state and the
+        // live-button ledger go with it. Sources/queues untouched —
+        // newChat never stopped audio.
+        resetPlaybackTransport();
         messagesEl.innerHTML = "";
         showEmptyState();
     } catch (err) {

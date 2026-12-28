@@ -25,14 +25,14 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
 
 | Req | Status | Notes |
 |-----|--------|-------|
-| R1 per-item illuminator | pending | |
-| R2 pause/play button | pending | |
-| R3 skip-back/restart | pending | |
-| R4 skip-forward | pending | |
-| R5 restart-full-sequence setting | pending | |
-| R6 resume-from-selection setting | pending | |
-| R7 Stop invariance | pending | |
-| R8 styling & a11y | pending | |
+| R1 per-item illuminator | in progress | State machine + ownership-token lighting + late-injection catch-up done & tested (chunk 2); the `.audio-item-active`/`.audio-item-paused` CSS across the four themes is chunk 4. |
+| R2 pause/play button | in progress | Transport state model + `AudioContext.suspend()/resume()` pause (frozen clock = same item, same offset) + all four binding interaction rules done & tested (chunk 2); the header pause/play button + icon swap is chunk 5. |
+| R3 skip-back/restart | pending | Buffer-identity restart path already exercised by the state-model tests; the button + clamp-at-head logic is chunk 3. |
+| R4 skip-forward | pending | Chunk 3. |
+| R5 restart-full-sequence setting | done (backend+frontend plumbing) | Chunk 1; the click behaviour that consumes it is chunks 3/5. |
+| R6 resume-from-selection setting | done (backend+frontend plumbing) | Chunk 1; the click behaviour that consumes it is chunks 3/5. |
+| R7 Stop invariance | verified so far | Stop semantics untouched; `stopAudioPlayback` only *adds* a paused-state clear after the vanilla stop. All 14 pre-existing Node suites + 1153 pytest still green (chunk 2). Final re-verification at HEAD. |
+| R8 styling & a11y | pending | Chunk 4 (CSS) + chunk 5 (button a11y attrs). |
 
 ## Design decisions
 
@@ -53,6 +53,24 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   clicked bubble's sequence from the clicked item through the sequence tail. The
   settings stay separate per spec because their stated preconditions differ (R5:
   restart after audio stopped; R6: interrupt-anything resume-from-selection).
+- **D4 — pause IS `AudioContext.suspend()`** (spec §2's suggested mechanism, confirmed
+  by implementation): the frozen clock is what freezes playback — `onended` cannot fire
+  while suspended, so the queue chain's `await` holds and the same item resumes at the
+  same offset with zero offset bookkeeping. The fetch/persist pipeline keeps running
+  (R2 binding: only playback freezes). `playbackState.session` (bumped on every
+  start/cancel) is the stale-callback invalidator, the same trick `activeAudioSources`
+  plays for the stop button.
+- **D5 — illuminator ownership tokens**: `setIlluminator()` returns a token; playback
+  end-paths clear via `clearIlluminatorFor(token)`, which is a no-op unless the token
+  is still current — a playback ending late (e.g. after a cancel) can never darken a
+  newer playback's light. The live-button ledger (`liveButtons`, message ID → buttons
+  in injection order) is cleared ONLY by `resetPlaybackTransport()` (room switch / new
+  chat), never per transport: a mute lift mid-drain must re-light the SAME button.
+- **D6 — bookkeeping lives on the tts.js side**: `addAudioButtonToAssistantMessage()`
+  returns the button and `fetchTTS()` calls `noteLiveAudioButton()` — chat.js stays
+  loadable without tts.js (the pre-existing `test_copy_button.js` sandbox loads
+  chat.js alone; a call into tts.js from chat.js broke it, caught by the suite, fixed
+  by moving the call).
 
 ## Known gaps / proposed deviations
 
@@ -79,6 +97,22 @@ Spec: `docs/spec-play-playback-comprehensive.md` (binding). Author: O'Brien (kan
   Behaviour fieldset; `tests/test_playback_settings.py` (11 tests); AGENTS.md suite-table
   row; both `settingsFixture()` claims in existing Node suites updated for the new key
   (test_models.py JsFixture contract). pytest **1153 passed**, Node **14/14**.
+- **Chunk 2 (transport state model + pause/resume, R1/R2 core):** `playbackState`
+  (§2-E5: phase/mode/messageId/items/index/session) + `liveButtons` ledger +
+  illuminator tokens in `static/tts.js`; `pausePlayback()`/`resumePlayback()` via
+  `AudioContext.suspend()/resume()`; `noteLivePlaybackStart()` (buffer-identity
+  restart), `noteLiveAudioButton()` (late-injection catch-up),
+  `maybeCompleteLiveTransport()`, `clearPlaybackTransport()`,
+  `cancelActiveTransport()`, `resetPlaybackTransport()`, `updateTransportButtonUI()`
+  (null-guarded — buttons arrive in chunk 5); hooks: `processAudioBufferQueue`
+  (note-start + completion check), `playAudioSource` (`lastAudioSource` tracking),
+  `stopAudioPlayback` (R2 paused-clear AFTER vanilla stop), `sendMessage` +
+  `playPersistedAudio` (R2 paused-clear), `switchChatRoom` + `newChat` (context-switch
+  reset). Issue-#174 guard caught three raw ID `===` comparisons — converted to
+  `belongsToMessage()`. New `tests/test_playback_state.js` (**18 tests**: state model,
+  frozen-clock pause chain, all R2 bindings, illuminator tokens, completion rules,
+  context switches). Full sweep: pytest **1153 passed**, Node **15/15 suites** (14
+  pre-existing untouched + new).
 
 ## Final evidence
 
