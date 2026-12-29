@@ -615,14 +615,12 @@ function skipForward() {
  * (playPersistedAudio already carries the R2 paused-clear). With either
  * ON the click starts a bubble SEQUENCE: cancel whatever is playing (R6
  * "interrupt anything" / R5 restart) and play the clicked bubble's audio
- * files through the sequence tail. WHERE it starts is the merged R5/R6
- * precedence (Track A design decision 3; spec V6 distinguishes the two
- * settings' behaviours): resume_from_selection ON -> from the clicked item
- * ("from the selected item through the end of the sequence", R6);
- * restart_full_sequence ON alone -> the FULL sequence from its first item
- * ("all audio items of that bubble, in order", R5); both ON -> the
- * selection wins, being the more specific statement of what the user
- * just clicked.
+ * files through the sequence tail, STARTING AT THE CLICKED ITEM in every
+ * combination (docs/BUG-refresh-sequence-restart.md: the selection is
+ * never silently ignored — the Captain's binding R5 wording and
+ * PlaybackConfig's docstring both say "from the selection point"). The
+ * flags gate sequence mode vs single-item replay; they no longer
+ * disagree about where the sequence starts.
  */
 function requestAudioPlayback(playBtn, roomName, filename, row) {
     if (!playbackRestartFullSequence && !playbackResumeFromSelection) {
@@ -653,11 +651,16 @@ function startSequenceFromClick(playBtn, roomName, filename, row) {
     // button enabled-but-dead for the whole sequence: a Stop pressed
     // mid-sequence would do nothing (visual QA defect D2, 2026-12-28).
     audioPlaybackStopped = false;
-    // Merged R5/R6 precedence (Track A design decision 3; spec V6): the
-    // selection is where resume_from_selection starts; restart_full_sequence
-    // alone restarts the bubble's FULL sequence from its first item; both ON
-    // -> the selection wins (the more specific statement of user intent).
-    const startIndex = playbackResumeFromSelection ? clickedIndex : 0;
+    // Selection precedence (docs/BUG-refresh-sequence-restart.md fix):
+    // EVERY sequence start begins at the CLICKED item. The Captain's
+    // binding R5 wording ("...starts from the user's selection point")
+    // and PlaybackConfig's own docstring ("from the selection point")
+    // both require it; the old merged-precedence line (R5-alone -> item
+    // 0) silently ignored the selection — the refresh-restart bug. The
+    // two flags still gate sequence mode vs single-item replay in
+    // requestAudioPlayback(); WHERE the sequence starts is always the
+    // selection, so R5-alone and R6-alone converge on click behaviour.
+    const startIndex = clickedIndex;
     // R6 "interrupt anything" / R5 restart: cancel the current transport
     // (stops its source, drops the cancelled message's queue work).
     cancelActiveTransport();

@@ -399,8 +399,12 @@ changing app/test code to match.
   stops"; a new user prompt and a replay click also clear it; pause never sets the stop mute);
   the R1 illuminator (exactly one button lit per current item, an ownership token stopping a
   late-ending playback from darkening a newer one, and a button injected mid-sentence lit only if
-  that sentence is current); and retirement of the live transport only when its message has
-  drained AND nothing more can arrive. The backend half is `test_playback_settings.py`.)
+  that sentence is current); retirement of the live transport only when its message has
+  drained AND nothing more can arrive; and selection precedence for replay clicks
+  (docs/BUG-refresh-sequence-restart.md: OFF/OFF = single-item replay, every sequence-starting
+  settings combination begins AT the clicked item — a settings-combination matrix, the
+  clickedIndex computation, and the chat.js four-site wiring contract are all locked). The
+  backend half is `test_playback_settings.py`.)
 
 Each of these runs standalone: `node tests/test_<name>.js` (Node 20+, no npm packages, no
 network). Every suite carries a header comment listing the invariants it locks; that header, not

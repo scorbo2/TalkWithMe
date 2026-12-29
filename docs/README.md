@@ -25,6 +25,10 @@ Everything `AGENTS.md` does **not** cite is an original implementation plan: use
   `feature_persistence_path_safety.md`
 - [feature_chat_rooms.md](feature_chat_rooms.md)
 - [original_dev_plan.md](original_dev_plan.md)
+- [BUG-refresh-sequence-restart.md](BUG-refresh-sequence-restart.md) — the refresh-restart
+  bug's investigation + fix spec (selection precedence for replay clicks); the current
+  contract lives in the selection-precedence comment in `static/tts.js` and in
+  `docs/testing.md`.
 
 Keep this list as plain markdown links (that is what the test reads), one bullet per
 file, and keep mentions of *living* docs in backticks rather than links. Adding a doc
