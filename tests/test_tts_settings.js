@@ -342,6 +342,7 @@ function settingsFixture(overrides = {}) {
             show_tool_calls: false,
             enable_persona_memories: true,
         },
+        playback: { restart_full_sequence: false, resume_from_selection: false },
         ...overrides,
     };
 }

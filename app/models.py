@@ -227,6 +227,11 @@ class TTSSettingsRequest(BaseModel):
     base_url: str = Field(default="", min_length=0)
     timeout: float = Field(..., ge=5, le=300)
     streaming: bool = False
+    # Stop-button integration (docs/feature_cancel_tts_on_stop.md). Default
+    # False so a client that never heard of the field (an older frontend, a
+    # hand-built PUT) keeps the mute-only stop behaviour instead of silently
+    # opting into cancellation.
+    cancel_generation_on_stop: bool = False
     parameters: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -262,12 +267,39 @@ class GeneralSettingsRequest(BaseModel):
     avatar_size: Optional[AvatarSize] = None
 
 
+class PlaybackSettingsRequest(BaseModel):
+    """Playback transport settings from the General settings dialog
+    (docs/spec-play-playback-comprehensive.md, R5/R6).
+
+    Section-level partial update: an ABSENT `playback` section in a PUT
+    keeps the current values (see update_settings in routers/settings.py)
+    — the same philosophy as the `general` section's field-level partial
+    update. When the section IS sent, both fields default to False so an
+    older client that never heard of them cannot accidentally enable a
+    feature that is off by default.
+    """
+    restart_full_sequence: bool = False
+    resume_from_selection: bool = False
+
+
+class PlaybackSettingsResponse(BaseModel):
+    """Playback settings for the frontend. Both keys are always present
+    so the frontend's runtime flags have one authoritative source."""
+    restart_full_sequence: bool
+    resume_from_selection: bool
+
+
 class SettingsUpdateRequest(BaseModel):
     """Full settings payload from the frontend settings editor."""
     llm: LLMSettingsRequest
     tts: TTSSettingsRequest
     stt: STTSettingsRequest
     general: GeneralSettingsRequest = GeneralSettingsRequest()
+    # None = keep the current playback section (partial update at section
+    # granularity, like `general` at field granularity). Dialogs that do
+    # not edit playback settings never send it; the General dialog always
+    # does, carrying both checkboxes.
+    playback: Optional[PlaybackSettingsRequest] = None
 
 
 class LLMSettingsResponse(BaseModel):
@@ -284,6 +316,11 @@ class TTSSettingsResponse(BaseModel):
     base_url: Optional[str] = None
     timeout: float
     streaming: bool
+    # Always present in the serialized payload so the frontend's runtime
+    # flag has one authoritative source (docs/feature_cancel_tts_on_stop.md)
+    # — see app.js's startup load and settings.js's save path. Defaulted
+    # (like base_url/parameters above) so direct constructions keep working.
+    cancel_generation_on_stop: bool = False
     parameters: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -320,6 +357,31 @@ class SettingsResponse(BaseModel):
     tts: TTSSettingsResponse
     stt: STTSettingsResponse
     general: GeneralSettingsResponse
+    playback: PlaybackSettingsResponse
+
+
+class LLMApiKeySetRequest(BaseModel):
+    """Store a new LLM API key from the settings UI.
+
+    Request-only: the response to every key endpoint is
+    LLMApiKeyStatusResponse, which carries no key — the value is never
+    echoed back over the API surface (docs/feature_api_key.md).
+    """
+    api_key: str = Field(..., min_length=1, max_length=512)
+
+
+class LLMApiKeyStatusResponse(BaseModel):
+    """Whether an LLM API key is configured, and from which source.
+
+    Deliberately has no key field: GET /api/settings/llm-api-key and the
+    set/clear responses ALL return this model, so no endpoint can return
+    the key (docs/feature_api_key.md, "never returned by any endpoint").
+    """
+    configured: bool
+    # "env" when TALKWITHME_LLM_API_KEY takes precedence (a deployment
+    # override the UI cannot change), "file" when the project-root
+    # llm_api_key file is the source, None when no key is configured.
+    source: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

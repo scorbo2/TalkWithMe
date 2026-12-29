@@ -21,6 +21,8 @@
     --text-muted: #606070;
     --accent: #e94560;
     --accent-hover: #ff6b81;
+    /* R1 illuminator glow (theme accent, alpha-tuned for the dark bg). */
+    --audio-item-glow: rgba(233, 69, 96, 0.55);
     --bubble-user: #0f3460;
     --bubble-ai: #16213e;
     --bubble-user-speaking: #1a4a85;
@@ -49,6 +51,7 @@ body[data-theme="light"] {
     --text-muted: #6f7d97;
     --accent: #2f6fed;
     --accent-hover: #4d85f2;
+    --audio-item-glow: rgba(47, 111, 237, 0.45);
     --bubble-user: #d9e6ff;
     --bubble-ai: #ffffff;
     --bubble-user-speaking: #c2dbff;
@@ -66,6 +69,7 @@ body[data-theme="matrix"] {
     --text-muted: #4b9b4b;
     --accent: #35ff6c;
     --accent-hover: #6eff95;
+    --audio-item-glow: rgba(53, 255, 108, 0.5);
     --bubble-user: #0a2a10;
     --bubble-ai: #08220d;
     --bubble-user-speaking: #155221;
@@ -83,6 +87,7 @@ body[data-theme="blues"] {
     --text-muted: #8eb0db;
     --accent: #66b3ff;
     --accent-hover: #8cc8ff;
+    --audio-item-glow: rgba(102, 179, 255, 0.5);
     --bubble-user: #174073;
     --bubble-ai: #12335e;
     --bubble-user-speaking: #235a9c;
@@ -179,16 +184,42 @@ html, body {
     padding: 6px 10px !important;
 }
 
+/*
+ * Captain fix 2026-12-28: all four playback transport buttons share ONE
+ * identical fixed box. Glyph advance widths differ per symbol (skip icons
+ * render wider than pause/stop), so content-sized boxes came out mismatched
+ * (measured 37.8 / 30.8 / 32.6 / 37.8 px). Pinning width + centering makes
+ * every transport button the exact same size in any browser engine; the
+ * icon inside may render at whatever size its font gives it.
+ */
+#btn-skip-back,
+#btn-pause-play,
+#btn-stop-audio,
+#btn-skip-forward {
+    width: 2.4rem;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
 #tts-icon.muted::after {
     content: " \274C";
 }
 
 /*
- * The stop button is the only topbar button with a disabled state: JS
- * enables it exactly while some audio source is producing sound. The
- * muted state is painted the same way the mic button's is (0.35 opacity).
+ * The stop button and the three playback transport buttons share one
+ * disabled treatment (spec R2/R8): JS enables them exactly while a
+ * transport or audio source is active. The disabled state is painted the
+ * same way the mic button's is (0.35 opacity + not-allowed cursor) so a
+ * disabled button never looks clickable — R8: "disabled states must be
+ * visually obvious".
  */
-#btn-stop-audio:disabled {
+#btn-stop-audio:disabled,
+#btn-skip-back:disabled,
+#btn-pause-play:disabled,
+#btn-skip-forward:disabled {
     opacity: 0.35;
     cursor: not-allowed;
 }
@@ -618,11 +649,15 @@ body[data-avatar-size="x-large"] {
 }
 
 /* One muted line under a reply whose streaming voice died (noteTtsUnavailable
-   -ForReply in tts.js). It is appended to the row's .bubble-content column,
+   -ForReply in tts.js), or whose TTS generation the stop click cancelled
+   (noteTtsCancelledForReply). Appended to the row's .bubble-content column,
    NOT to the row: .message-row is a flex row (avatar | content), so a direct
    row child renders beside the bubble as a squeezed third column. Muted, not
-   red: it reports "this reply has no audio", not a broken app. */
-.tts-note {
+   red: it reports "this reply has no audio", not a broken app. The cancel
+   note keeps its own class so the resilience suite's .tts-note voice-verdict
+   checks cannot false-positive on it. */
+.tts-note,
+.tts-cancel-note {
     font-size: 0.8rem;
     line-height: 1.4;
     margin-top: 6px;
@@ -1096,6 +1131,7 @@ body[data-avatar-size="x-large"] {
 }
 
 .form-row input[type="text"],
+.form-row input[type="password"],
 .form-row textarea {
     background: var(--bg-input);
     color: var(--text-primary);
@@ -1110,6 +1146,7 @@ body[data-avatar-size="x-large"] {
 }
 
 .form-row input[type="text"]:focus,
+.form-row input[type="password"]:focus,
 .form-row textarea:focus {
     border-color: var(--accent);
 }
@@ -1735,6 +1772,42 @@ body[data-avatar-size="x-large"] {
 
 .audio-play-btn:active {
     transform: scale(0.95);
+}
+
+/* Per-item audio illuminator (spec R1): the play button of the item
+   currently sounding gets the theme accent background + glow — the same
+   visual language as the speaking-bubble highlight, at button scale.
+   Colour comes from theme variables only (--accent per theme, --audio-item-glow
+   defined next to each theme's --accent); no hard-coded colours here. */
+.audio-play-btn.audio-item-active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+    box-shadow: 0 0 8px var(--audio-item-glow);
+}
+
+/* E2 paused variant: dimmed + pulsing accent, so "paused" is never
+   confused with "stopped" (light off) or "still playing" (steady glow). */
+.audio-play-btn.audio-item-paused {
+    animation: audio-item-paused-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes audio-item-paused-pulse {
+    0%, 100% {
+        opacity: 0.85;
+        box-shadow: 0 0 8px var(--audio-item-glow);
+    }
+    50% {
+        opacity: 0.45;
+        box-shadow: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .audio-play-btn.audio-item-paused {
+        animation: none;
+        opacity: 0.6;
+    }
 }
 
 /* Wrapper for the per-message copy + delete buttons. The content containers

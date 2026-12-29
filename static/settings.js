@@ -31,6 +31,10 @@ let ttsSavedParameters = {};
 // Monotonic sequence so a slow capabilities response can't clobber a
 // newer one (user typing fast in the Base URL field).
 let ttsCapFetchSeq = 0;
+// Last-known status of the UI-managed LLM API key from
+// GET /api/settings/llm-api-key: {configured, source} or null when the
+// status could not be loaded. The value itself is never fetched.
+let llmApiKeyStatus = null;
 
 /* ==========================================================================
    Event listeners
@@ -75,6 +79,10 @@ sfTtsCapRefreshBtn.addEventListener("click", () => {
 // would. Purely local until Save — see resetTtsParameters().
 sfTtsCapResetBtn.addEventListener("click", resetTtsParameters);
 
+// "Clear stored key" (UI-managed LLM API key): immediate DELETE — the key
+// is server state, not a form draft, so it does not wait for Save.
+sfLlmApiKeyClear.addEventListener("click", clearLlmApiKey);
+
 /* ==========================================================================
    Modal lifecycle
    ========================================================================== */
@@ -88,6 +96,12 @@ async function openSettings() {
 
     const ok = await loadSettingsIntoForm();
     saveBtn.disabled = !ok;
+
+    // Key status loads alongside the settings; a failure here must not
+    // block the dialog (the key field simply shows no status).
+    if (ok) {
+        await loadLlmApiKeyStatus();
+    }
 
     // Server type is ephemeral — comes from health check, not settings
     updateTtsServerTypeField();
@@ -110,6 +124,8 @@ async function openSettings() {
 
 function closeSettings() {
     settingsOverlay.classList.add("hidden");
+    // Never leave a typed key sitting in the DOM (close means cancel).
+    sfLlmApiKey.value = "";
 }
 
 /* ==========================================================================
@@ -288,6 +304,7 @@ function populateSettingsForm(data) {
         data.tts.parameters && typeof data.tts.parameters === "object" ? data.tts.parameters : {};
     sfTtsTimeout.value = data.tts.timeout ?? 120;
     sfTtsStreaming.checked = data.tts.streaming || false;
+    sfTtsCancelOnStop.checked = data.tts.cancel_generation_on_stop || false;
     updateTtsFieldsState();
 
     // STT
@@ -324,6 +341,74 @@ function showSettingsError(msg) {
 }
 
 /* ==========================================================================
+   UI-managed LLM API key
+   ========================================================================== */
+
+/**
+ * Load the key STATUS (never the value) from the dedicated endpoint and
+ * re-render the key field. A failure leaves the field without a status —
+ * the settings themselves remain usable.
+ */
+async function loadLlmApiKeyStatus() {
+    try {
+        const resp = await fetch("/api/settings/llm-api-key");
+        llmApiKeyStatus = resp.ok ? await resp.json() : null;
+    } catch (err) {
+        console.error("Failed to load API key status:", err);
+        llmApiKeyStatus = null;
+    }
+    renderLlmApiKeyStatus();
+}
+
+/**
+ * Render the key field from the last-known status. The password input is
+ * NEVER pre-filled with a stored key (A1): the field only ever says that a
+ * key exists, via placeholder + status line.
+ */
+function renderLlmApiKeyStatus() {
+    sfLlmApiKey.value = "";
+    const status = llmApiKeyStatus;
+    if (!status || !status.configured) {
+        sfLlmApiKey.placeholder = "Optional";
+        sfLlmApiKeyStatus.textContent = "No API key stored.";
+        sfLlmApiKeyClear.classList.add("hidden");
+        return;
+    }
+    if (status.source === "env") {
+        // A6: the deployment env var owns the key — visible, not manageable.
+        sfLlmApiKey.placeholder = "Optional (env var takes precedence)";
+        sfLlmApiKeyStatus.textContent =
+            "Configured via environment variable (TALKWITHME_LLM_API_KEY) — it takes precedence over any key stored here.";
+        sfLlmApiKeyClear.classList.add("hidden");
+        return;
+    }
+    // A file key exists: indicate that fact WITHOUT revealing the value.
+    sfLlmApiKey.placeholder = "A key is stored — type a new one to replace it";
+    sfLlmApiKeyStatus.textContent = "An API key is stored (value never shown).";
+    sfLlmApiKeyClear.classList.remove("hidden");
+}
+
+/**
+ * DELETE the stored file key (A2). Immediate: the key is server state,
+ * not a form draft. An env-var key cannot be cleared here (A6) — the
+ * button is hidden in that case, and the endpoint refuses anyway.
+ */
+async function clearLlmApiKey() {
+    try {
+        const resp = await fetch("/api/settings/llm-api-key", { method: "DELETE" });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            return showSettingsError(extractApiErrorMessage(err, resp.status));
+        }
+        sfLlmApiKey.value = "";
+        await loadLlmApiKeyStatus();
+    } catch (err) {
+        console.error("Failed to clear API key:", err);
+        showSettingsError("Failed to clear API key. Is the server running?");
+    }
+}
+
+/* ==========================================================================
    Form submission
    ========================================================================== */
 
@@ -345,6 +430,11 @@ function collectSettingsFromForm() {
             base_url: sfTtsBaseUrl.value.trim(),
             timeout: parseFloat(sfTtsTimeout.value),
             streaming: sfTtsStreaming.checked,
+            // Cancel-on-stop option (docs/feature_cancel_tts_on_stop.md):
+            // part of the full-replacement tts section, like every other
+            // field in it — always sent, so the saved state is exactly
+            // what the form showed.
+            cancel_generation_on_stop: sfTtsCancelOnStop.checked,
             // Generic engine parameters (plan T1/M4): collected from the
             // rendered widgets; an empty object when nothing is rendered.
             // When no capabilities document is loaded (server down, TTS
@@ -424,6 +514,11 @@ async function submitSettings(e) {
 
         // Update in-memory TTS state based on new settings
         ttsStreaming = data.tts.streaming;
+        // Cancel-on-stop runtime flag (docs/feature_cancel_tts_on_stop.md):
+        // the value just saved is what this page runs with from now on —
+        // same source as ttsStreaming above (the form sent it, the server
+        // round-trips it verbatim).
+        ttsCancelOnStop = data.tts.cancel_generation_on_stop;
         // Refresh in-memory general settings from the server's authoritative
         // response (we no longer send them, so there is nothing to read back
         // from our own payload).
@@ -440,6 +535,31 @@ async function submitSettings(e) {
         // Re-check service health to update UI availability after settings change
         await checkTTSHealth();
         await checkSTTHealth();
+
+        // UI-managed LLM API key: sent ONLY when the input is non-blank,
+        // through its own endpoint — it never rides the settings payload,
+        // so it cannot leak into settings.yaml or the settings models.
+        const keyValue = sfLlmApiKey.value.trim();
+        if (keyValue) {
+            try {
+                const keyResp = await fetch("/api/settings/llm-api-key", {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ api_key: keyValue }),
+                });
+                if (!keyResp.ok) {
+                    const err = await keyResp.json().catch(() => ({}));
+                    return showSettingsError(
+                        "Settings saved, but the API key was rejected: "
+                        + extractApiErrorMessage(err, keyResp.status)
+                    );
+                }
+            } catch (err) {
+                console.error("Failed to save API key:", err);
+                return showSettingsError("Settings saved, but the API key could not be saved. Is the server running?");
+            }
+        }
+        await loadLlmApiKeyStatus();
 
         closeSettings();
     } catch (err) {

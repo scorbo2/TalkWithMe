@@ -29,10 +29,18 @@
                 <button id="btn-gen-settings" title="Open settings">&#9881; Settings</button>
                 <button id="btn-settings" title="Open server configuration">&#128268; Servers</button>
                 <button id="btn-new-chat" title="Start a new chat">New Chat</button>
+                <!-- Transport (spec R2-R4): skip-back / pause-play flank the
+                     Stop button, skip-forward follows it (spec §3 placement
+                     [⏮][⏸/▶][■][⏭][🔊]). All three are disabled whenever no
+                     playback transport is active; titles/aria-labels carry the
+                     live position ("sentence 3 of 7", enhancement E1). -->
+                <button id="btn-skip-back" title="Previous sentence (restarts current)" aria-label="Previous sentence (restarts current)" class="icon-btn" disabled>&#9198;</button>
+                <button id="btn-pause-play" title="Pause playback" aria-label="Pause playback" class="icon-btn" disabled>&#9208;&#xFE0E;</button>
                 <!-- Stop: a temporary "mute" (docs/feature_stop_button.md).
                      Disabled whenever no audio source is playing; audio
                      already queued is still fetched and persisted. -->
                 <button id="btn-stop-audio" title="Stop audio playback" aria-label="Stop audio playback" class="icon-btn" disabled>&#9632;</button>
+                <button id="btn-skip-forward" title="Next sentence" aria-label="Next sentence" class="icon-btn" disabled>&#9197;</button>
                 <button id="btn-tts-toggle" title="Toggle TTS playback" class="icon-btn">
                     <span id="tts-icon">&#128266;</span>
                 </button>
@@ -309,6 +317,12 @@
                                 <input id="sf-llm-temperature" type="number" min="0" max="1" step="0.01" required>
                             </div>
                         </div>
+                        <div class="form-row">
+                            <label for="sf-llm-api-key">API Key</label>
+                            <input id="sf-llm-api-key" type="password" autocomplete="new-password" placeholder="Optional">
+                            <span id="sf-llm-api-key-status" class="field-hint"></span>
+                            <button id="sf-llm-api-key-clear" type="button" class="btn-secondary btn-small hidden">Clear stored key</button>
+                        </div>
                     </fieldset>
 
                     <!-- TTS Section -->
@@ -359,6 +373,13 @@
                                     <input id="sf-tts-streaming" type="checkbox">
                                     <span>Streaming (sentence-by-sentence)</span>
                                 </label>
+                            </div>
+                            <div class="form-row">
+                                <label class="settings-checkbox-label">
+                                    <input id="sf-tts-cancel-on-stop" type="checkbox">
+                                    <span>Cancel TTS generation when stopping</span>
+                                </label>
+                                <span class="field-hint">When on, the stop button cancels the current reply's pending and in-flight TTS work instead of only muting playback. Audio that already arrived stays persisted and replayable; the next prompt generates TTS as normal.</span>
                             </div>
                             <div class="form-row">
                                 <label for="sf-tts-server-type">Server Type</label>
@@ -434,6 +455,20 @@
                                 <span>Enable persona memories</span>
                             </label>
                             <span class="field-hint">Personas may save memories and see previously saved ones. Disabling pauses the feature globally without deleting any memories.</span>
+                        </div>
+                        <div class="form-row">
+                            <label class="settings-checkbox-label">
+                                <input id="gsf-playback-restart-full-sequence" type="checkbox">
+                                <span>Restart full playthrough sequence</span>
+                            </label>
+                            <span class="field-hint">Selecting a reply's play control starts that reply's full audio sequence from the selected item (all items, in order) instead of a single item, cancelling whatever was playing or paused.</span>
+                        </div>
+                        <div class="form-row">
+                            <label class="settings-checkbox-label">
+                                <input id="gsf-playback-resume-from-selection" type="checkbox">
+                                <span>Stop playing and restart from where I select</span>
+                            </label>
+                            <span class="field-hint">Clicking a reply's play control stops whatever is playing and restarts playback from the selected item onward. Limited to the chat window you click in.</span>
                         </div>
                         <div class="form-row">
                             <label for="gsf-max-turns-for-context">Max Turns for Context <span class="field-hint">(1–50)</span></label>

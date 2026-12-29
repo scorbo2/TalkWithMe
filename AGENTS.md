@@ -52,6 +52,9 @@ clip-name allowlist), `docs/feature_mcp_support.md`, `docs/feature_persona_memor
 `docs/feature_stop_button.md`, `docs/feature_speaking_highlight.md`,
 `docs/helper_mime_to_extension.md`. Older `docs/feature_*.md` are the original implementation
 plans — useful for "why is it shaped like this", not authoritative on current behaviour.
+The binding implementation spec for the play & playback comprehensive feature (transport
+buttons, per-item illuminator, playback settings) is `docs/spec-play-playback-comprehensive.md`
+— requirements R1–R8, definitions §2, evidence gates §6.
 
 ## Testing — pytest, fully offline
 
@@ -113,8 +116,11 @@ Frontend suites are plain Node 20+, standalone, and deliberately **not** collect
 | `renderPersonaPickerList()` in `static/chatrooms.js` | `node tests/test_persona_picker.js` |
 | `renderPersonaAvatar()` / `replaceAvatarImageWithInitial()` in `static/utils.js` (the shared avatar bubble) | `node tests/test_voice_badge.js` **and** `node tests/test_persona_form.js`, plus `node tests/test_persona_picker.js` if its *rendering* (not its cleanup) changed |
 | `static/tts-params.js`, the TTS wiring in `static/settings.js`, or the capabilities fixtures | `node tests/test_tts_settings.js` |
+| the UI-managed LLM API key wiring (`loadLlmApiKeyStatus`/`renderLlmApiKeyStatus`/`clearLlmApiKey` and the key save path in `static/settings.js`, the `sfLlmApiKey*` refs in `static/state.js`, the key field in `templates/index.html`) | `node tests/test_llm_api_key_ui.js` |
 | the playback queues in `static/tts.js`, or `setSpeakingHighlight`/`beginSpeaking`/`endSpeaking`/`playPersistedAudio` in `static/chat.js` | `node tests/test_speaking_highlight.js` |
 | the stop button (`stopAudioPlayback`/`stopAllAudioSources`/`updateStopButtonUI`/`playAudioSource` in `static/tts.js`), or the mute clearing in `sendMessage`/`playPersistedAudio` (`static/chat.js`) | `node tests/test_stop_button.js` |
+| cancel-TTS-on-stop — `cancelTtsGenerationForCurrentReply`/`hadPendingTtsWork`/`noteTtsCancelledForReply`/`ttsFetchAborts` in `static/tts.js`, the `ttsCancelOnStop` gate in `static/app.js`/`static/settings.js`/`static/state.js`, the `cancel_generation_on_stop` setting in `app/models.py`/`app/config.py`, or the `/api/tts` client-disconnect guard in `app/routers/tts.py` | `node tests/test_tts_cancel_on_stop.js` |
+| playback comprehensive — the playback state machine (playbackState, sequence navigation, pause/resume, illuminator) in `static/tts.js`, the header transport buttons in `templates/index.html`, the `playbackRestartFullSequence`/`playbackResumeFromSelection` flags in `static/state.js`, or the `playback` settings in `app/config.py`/`app/models.py`/`app/routers/settings.py` | `node tests/test_playback_state.js` |
 | the sentence splitter (`extractSentences`/`isSentenceEnd`/`accumulateForTTS`, `NON_TERMINAL_ABBREVIATIONS`/`SENTENCE_BOUNDARY_RE` in `static/tts.js`) | `node tests/test_sentence_split.js` |
 | `generateMessageId()` in `static/utils.js`, or any new code that creates message IDs | `node tests/test_message_id.js` |
 | the per-message action buttons / live audio-button injection (`addMessageActionButtons`/`copyableTextOf`/`copyMessageText`/`flashCopyButton`/`getAudioContainer`/`addAudioButtonTo*Message` in `static/chat.js`, `copyTextToClipboard`/`legacyCopyToClipboard` in `utils.js`, `.message-actions`/`.message-copy-btn` in `style.css`) | `node tests/test_copy_button.js` |
@@ -249,8 +255,12 @@ ordering**). See `docs/feature_persona_autodiscovery.md`.
   project root (`llm_api_key = <value>` format; `llm_api_key.example` is the committed template).
   The key is **deliberately not** part of `AppSettings` — `GET/PUT /api/settings` round-trip the
   settings models, so a model field would leak the key to disk and onto the API surface. It is
-  never logged (the startup log reports only `configured`/`not configured`), never shown in the
-  UI, and not reloadable at runtime (restart required). `llm.py` sends it as `Authorization:
+  never logged (the startup log reports only `configured`/`not configured`), and its value is
+  never shown in the UI — the status endpoint (`GET /api/settings/llm-api-key`) answers
+  `{configured, source}` only. It IS reloadable at runtime: `PUT`/`DELETE
+  /api/settings/llm-api-key` store/clear the file key and call `invalidate_llm_api_key()`, so
+  the next LLM request picks the change up — no restart. The env var keeps precedence over the
+  file key. `llm.py` sends it as `Authorization:
   Bearer <key>` on every LLM call via its `_llm_client()` factory (both the streaming and the
   non-streaming router call build clients through it), and `llm.warn_if_plaintext_llm()` logs
   `Warning: your LLM connection uses http; your chats are sent in cleartext.` once per distinct
@@ -691,6 +701,9 @@ Chat rooms are stored in `chatrooms.yaml` and managed via `get_chatrooms()` / `s
 | `POST` | `/api/stt` | Proxy audio → STT `/v1/audio/transcriptions`; returns `{text, language}` |
 | `GET` | `/api/settings` | Get current settings |
 | `PUT` | `/api/settings` | Update and persist settings to `settings.yaml` |
+| `GET` | `/api/settings/llm-api-key` | UI-managed LLM key status: `{configured, source}` (source is `"env"`, `"file"`, or `null` — never the value) |
+| `PUT` | `/api/settings/llm-api-key` | Store a key in the project-root `llm_api_key` file (body `{"api_key": "***"}`; blank/newline-bearing/over-512 → 422). Takes effect on the next LLM request, no restart. Env var keeps precedence |
+| `DELETE` | `/api/settings/llm-api-key` | Remove the stored file key (no-op when absent; cannot clear an env-var key) |
 
 ## Persona CRUD cascades
 

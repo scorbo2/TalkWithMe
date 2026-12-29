@@ -20,10 +20,15 @@ Everything `AGENTS.md` does **not** cite is an original implementation plan: use
 "why is it shaped like this", **not** authoritative on current behaviour.
 
 - [feature_api_key.md](feature_api_key.md)
+- [feature_cancel_tts_on_stop.md](feature_cancel_tts_on_stop.md)
 - [feature_chat_persistence.md](feature_chat_persistence.md) — superseded in detail by
   `feature_persistence_path_safety.md`
 - [feature_chat_rooms.md](feature_chat_rooms.md)
 - [original_dev_plan.md](original_dev_plan.md)
+- [BUG-refresh-sequence-restart.md](BUG-refresh-sequence-restart.md) — the refresh-restart
+  bug's investigation + fix spec (selection precedence for replay clicks); the current
+  contract lives in the selection-precedence comment in `static/tts.js` and in
+  `docs/testing.md`.
 
 Keep this list as plain markdown links (that is what the test reads), one bullet per
 file, and keep mentions of *living* docs in backticks rather than links. Adding a doc

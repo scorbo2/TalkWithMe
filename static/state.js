@@ -56,6 +56,33 @@ let isPlayingAudio = false;
 // prompt or a manual replay click.
 let audioPlaybackStopped = false;
 
+// Cancel-on-stop (docs/feature_cancel_tts_on_stop.md) — the saved
+// tts.cancel_generation_on_stop setting. When true, clicking stop ALSO
+// cancels the current response's TTS work (queued sentences dropped,
+// in-flight /api/tts fetches aborted, backend synthesis cancelled); when
+// false (the default) stop stays the original temporary mute. Applied at
+// page load (app.js loadGeneralSettings) and after every settings save
+// (settings.js submitSettings) — never edited at runtime on its own.
+let ttsCancelOnStop = false;
+
+// Playback transport settings (docs/spec-play-playback-comprehensive.md,
+// R5/R6) — the saved playback.restart_full_sequence /
+// playback.resume_from_selection settings, applied at page load
+// (app.js loadGeneralSettings) and after every General-dialog save
+// (gen-settings.js). Both default false (strict === true): the
+// pre-feature single-item replay semantics stay byte for byte.
+let playbackRestartFullSequence = false;
+let playbackResumeFromSelection = false;
+
+// In-flight /api/tts fetches, registered ONLY while ttsCancelOnStop is
+// true: each fetch stores its AbortController here keyed by the message ID
+// it synthesizes for, so stopAudioPlayback() can abort exactly the stopped
+// response's fetches and leave other responders' in-flight work alone.
+// fetchTTS() removes its entry when the fetch settles. A Map rather than a
+// Set because the cancel is per-message (the same belongsToMessage rule
+// the voice-verdict path uses).
+const ttsFetchAborts = new Map();
+
 // Streaming TTS state
 let sentenceBuffer = "";
 let currentStreamingPersona = null;
@@ -197,6 +224,13 @@ const sfLlmBaseUrl = document.getElementById("sf-llm-base-url");
 const sfLlmModel = document.getElementById("sf-llm-model");
 const sfLlmMaxTokens = document.getElementById("sf-llm-max-tokens");
 const sfLlmTemperature = document.getElementById("sf-llm-temperature");
+// UI-managed LLM API key (docs/feature_api_key.md): the password input is
+// never pre-filled with a stored key; the status line reports
+// configured/source without ever revealing the value; the clear button
+// only shows when a file key exists.
+const sfLlmApiKey = document.getElementById("sf-llm-api-key");
+const sfLlmApiKeyStatus = document.getElementById("sf-llm-api-key-status");
+const sfLlmApiKeyClear = document.getElementById("sf-llm-api-key-clear");
 
 // Settings form fields — TTS
 const sfTtsEnabled = document.getElementById("sf-tts-enabled");
@@ -217,6 +251,10 @@ const sfTtsInfo = document.getElementById("sf-tts-info");
 const sfTtsParams = document.getElementById("sf-tts-params");
 const sfTtsTimeout = document.getElementById("sf-tts-timeout");
 const sfTtsStreaming = document.getElementById("sf-tts-streaming");
+// Cancel-on-stop option (docs/feature_cancel_tts_on_stop.md): collected
+// into the PUT /api/settings tts section and applied to the ttsCancelOnStop
+// runtime flag on save.
+const sfTtsCancelOnStop = document.getElementById("sf-tts-cancel-on-stop");
 const sfTtsServerType = document.getElementById("sf-tts-server-type");
 
 // Settings form fields — STT
@@ -236,3 +274,14 @@ const gsfGlobalSystemPrompt = document.getElementById("gsf-global-system-prompt"
 const gsfShowToolCalls = document.getElementById("gsf-show-tool-calls");
 const gsfEnablePersonaMemories = document.getElementById("gsf-enable-persona-memories");
 const gsfAvatarSize = document.getElementById("gsf-avatar-size");
+const gsfPlaybackRestartFullSequence = document.getElementById("gsf-playback-restart-full-sequence");
+const gsfPlaybackResumeFromSelection = document.getElementById("gsf-playback-resume-from-selection");
+
+// Header transport buttons (docs/spec-play-playback-comprehensive.md R2-R4).
+// Null until the header markup exists (and in the Node suites that never
+// build them) — updateTransportButtonUI() null-guards every touch. The
+// stop button's own ref/enable-disable discipline is deliberately untouched
+// (R7): these three never read or write stopAudioBtn.
+const pausePlayBtn = document.getElementById("btn-pause-play");
+const skipBackBtn = document.getElementById("btn-skip-back");
+const skipForwardBtn = document.getElementById("btn-skip-forward");

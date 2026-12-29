@@ -68,6 +68,12 @@ async function loadGenSettingsIntoForm() {
         // yaml) must not leave the select showing nothing — or, worse, save
         // that garbage straight back to settings.yaml.
         gsfAvatarSize.value = normalizeAvatarSize(data.general.avatar_size);
+        // Playback transport settings (docs/spec-play-playback-comprehensive.md,
+        // R5/R6). An older server without the section leaves both unchecked
+        // — the pre-feature behaviour.
+        const playback = data.playback || {};
+        gsfPlaybackRestartFullSequence.checked = playback.restart_full_sequence === true;
+        gsfPlaybackResumeFromSelection.checked = playback.resume_from_selection === true;
         return true;
     } catch (err) {
         console.error("Failed to load settings:", err);
@@ -126,6 +132,14 @@ async function submitGenSettings(e) {
             global_system_prompt: gsfGlobalSystemPrompt.value,
             avatar_size: normalizeAvatarSize(gsfAvatarSize.value),
         },
+        // Playback transport settings (docs/spec-play-playback-comprehensive.md,
+        // R5/R6): always sent, carrying both checkboxes — the server treats an
+        // ABSENT playback section as "keep current", so sending it explicitly
+        // is what makes unchecking a box actually persist.
+        playback: {
+            restart_full_sequence: gsfPlaybackRestartFullSequence.checked,
+            resume_from_selection: gsfPlaybackResumeFromSelection.checked,
+        },
     };
 
     try {
@@ -148,6 +162,11 @@ async function submitGenSettings(e) {
         // The size repaints live — no reload, and persisted history renders
         // with it too, because the stylesheet reads the body attribute.
         avatarSize = applyAvatarSize(gsfAvatarSize.value);
+        // Playback flags: re-applied from what was just saved, same rule as
+        // the other in-memory settings (forgetting one lets the next save
+        // from another dialog persist a stale value).
+        playbackRestartFullSequence = gsfPlaybackRestartFullSequence.checked;
+        playbackResumeFromSelection = gsfPlaybackResumeFromSelection.checked;
 
         closeGenSettings();
     } catch (err) {
