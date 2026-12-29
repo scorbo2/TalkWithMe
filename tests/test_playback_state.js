@@ -28,6 +28,10 @@
  * 5. Completion: the live transport retires only when its message has
  *    drained AND nothing more can arrive (queues empty, not the streaming
  *    message, no in-flight fetch of its own).
+ * 6. Selection precedence (docs/BUG-refresh-sequence-restart.md): a replay
+ *    click with either R5/R6 setting ON starts the bubble's sequence AT the
+ *    clicked item — in every settings combination (the old R5-alone
+ *    start-at-0 silently ignored the selection); OFF/OFF stays single-item.
  */
 
 "use strict";
@@ -85,6 +89,12 @@ function makeFakeElement(id, registry) {
         },
         addEventListener(type, fn) {
             (el._listeners[type] = el._listeners[type] || []).push(fn);
+        },
+        // Run the listeners registered for this event type (the sandbox
+        // has no real Event/DOM; dispatchEvent is the harness's stand-in).
+        dispatchEvent(evt) {
+            for (const fn of (el._listeners[evt.type] || [])) fn(evt);
+            return true;
         },
         appendChild(child) {
             el.children.push(child);
@@ -238,6 +248,11 @@ function createHarness() {
         // A vm context does not inherit host globals beyond the basics;
         // the app's fetch-abort path uses AbortController.
         AbortController,
+        // Minimal Event stand-in for dispatchEvent (the sandbox has no
+        // real DOM; chat.js click wiring is exercised via this).
+        Event: class Event {
+            constructor(type) { this.type = type; }
+        },
         window: {
             AudioContext: function FakeAudioContext() {
                 return audioCtx;
@@ -761,7 +776,7 @@ test("requestAudioPlayback: either setting ON starts a bubble sequence", () => {
     h.run("cancelActiveTransport()"); // cleanup: no floating source
 });
 
-test("merged R5/R6 precedence: restart-full-sequence alone starts the FULL sequence from item 0", () => {
+test("restart-full-sequence alone starts the sequence at the CLICKED item (selection never ignored)", () => {
     const h = createHarness();
     h.audioCtx.sourceDelayMs = 500; // keep the sequence mid-play for the assertion
     buildSequenceRow(h, 3);
@@ -771,10 +786,11 @@ test("merged R5/R6 precedence: restart-full-sequence alone starts the FULL seque
     `);
     assert.equal(h.persistedCalls.length, 0);
     assert.equal(h.get("playbackState.mode"), "sequence");
-    // The click landed on item 1, but R5-alone restarts the bubble's FULL
-    // sequence from its first item (spec R5 bullet 1 + V6 "restarts full
-    // sequence"; Track A design decision 3).
-    assert.equal(h.get("playbackState.index"), 0);
+    // The click landed on item 1 and the sequence starts THERE (bug fix
+    // docs/BUG-refresh-sequence-restart.md: the old R5-alone start-at-0
+    // silently ignored the selection; the Captain's binding R5 wording
+    // and PlaybackConfig's docstring both say "from the selection point").
+    assert.equal(h.get("playbackState.index"), 1);
     assert.equal(h.get("playbackState.items.length"), 3);
     assert.equal(h.get("playbackState.phase"), "playing");
     h.run("cancelActiveTransport()"); // cleanup: no floating source
@@ -815,7 +831,7 @@ test("a sequence click plays from the clicked item through the tail, then retire
     assert.ok(h.speakingCalls.some((c) => c[0] === "end" && c[1] === "m1"));
 });
 
-test("a restart-full-sequence click plays the bubble's FULL sequence from item 0, then retires", async () => {
+test("a restart-full-sequence click plays from the clicked item through the tail, then retires", async () => {
     const h = createHarness();
     h.audioCtx.sourceDelayMs = 20;
     buildSequenceRow(h, 3);
@@ -823,11 +839,12 @@ test("a restart-full-sequence click plays the bubble's FULL sequence from item 0
         playbackRestartFullSequence = true;
         requestAudioPlayback(btns[1], "default", "a1.wav", row);
     `);
-    assert.equal(h.get("playbackState.index"), 0);
+    assert.equal(h.get("playbackState.index"), 1);
     await waitUntil(() => h.get("playbackState.phase") === "idle");
-    // All 3 items played — the click landed on item 1, but R5-alone
-    // restarts the bubble's full sequence from its first item.
-    assert.equal(h.get("audioCtx.sources.length"), 3);
+    // Items 1 and 2 played; item 0 (before the click) never did — the
+    // selection is honoured under R5-alone exactly as under R6 (the
+    // refresh-restart bug fix: start-at-0 silently ignored the selection).
+    assert.equal(h.get("audioCtx.sources.length"), 2);
     assert.notEqual(h.get("playbackState.mode"), "sequence"); // transport retired at the tail
     assert.equal(h.get("document.querySelectorAll('.audio-item-active').length"), 0);
     // The clicked bubble was highlighted for the sequence's duration.
@@ -891,6 +908,100 @@ test("a sequence started while stop-muted lifts the mute so Stop still works mid
     assert.equal(h.get("audioPlaybackStopped"), true);
     assert.equal(h.get("playbackState.phase"), "idle");
     assert.equal(h.get("activeAudioSources.size"), 0);
+});
+
+// --- Selection precedence: settings-combination matrix, clickedIndex,
+// persisted-row click path (docs/BUG-refresh-sequence-restart.md AC1/AC3/AC6)
+
+test("settings-combination matrix: every sequence-starting combo begins at the clicked item", () => {
+    // OFF/OFF -> legacy single-item replay of the clicked file (no transport).
+    // R5 alone / R6 alone / both ON -> sequence AT the clicked index. The
+    // refresh-restart bug was exactly the R5-alone cell starting at 0.
+    const combos = [
+        { r5: false, r6: false, single: true },
+        { r5: true, r6: false, single: false },
+        { r5: false, r6: true, single: false },
+        { r5: true, r6: true, single: false },
+    ];
+    for (const c of combos) {
+        const h = createHarness();
+        h.audioCtx.sourceDelayMs = 500; // keep any sequence mid-play for cleanup
+        buildSequenceRow(h, 3);
+        h.run(`playbackRestartFullSequence = ${c.r5}; playbackResumeFromSelection = ${c.r6};`);
+        h.run(`requestAudioPlayback(btns[1], "default", "a1.wav", row)`);
+        if (c.single) {
+            assert.equal(h.persistedCalls.length, 1, `combo R5=${c.r5} R6=${c.r6} should replay the single clicked file`);
+            assert.equal(h.persistedCalls[0][1], "a1.wav");
+            assert.equal(h.get("playbackState.phase"), "idle");
+        } else {
+            assert.equal(h.persistedCalls.length, 0, `combo R5=${c.r5} R6=${c.r6} should start a sequence`);
+            assert.equal(h.get("playbackState.mode"), "sequence");
+            assert.equal(h.get("playbackState.index"), 1, `combo R5=${c.r5} R6=${c.r6}: sequence must start at the clicked item`);
+            assert.equal(h.get("playbackState.items.length"), 3);
+        }
+        h.run("cancelActiveTransport()"); // cleanup: no floating source
+    }
+});
+
+test("clickedIndex follows the clicked button: every position starts at its own index", () => {
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500;
+    buildSequenceRow(h, 3);
+    h.run("playbackResumeFromSelection = true;");
+    for (const i of [0, 1, 2]) {
+        h.run(`requestAudioPlayback(btns[${i}], "default", "a${i}.wav", row)`);
+        assert.equal(h.get("playbackState.index"), i);
+        h.run("cancelActiveTransport()");
+    }
+});
+
+test("persisted-row click path: the chat.js handler shape resolves through a dispatched click", () => {
+    // chat.js wires EVERY persisted/live button identically (user :805,
+    // assistant :866, live assistant :1002, live user :1040):
+    //   playBtn.addEventListener("click", () => requestAudioPlayback(playBtn, room, file, row))
+    // Reproduce that closure shape on a renderer-built row and fire the
+    // stored listener like a browser click: the sequence must start at the
+    // clicked button's own index — the clickedIndex computation resolves on
+    // rows built the way appendPersisted*Bubble builds them (the refresh
+    // rebuild renders exactly these rows).
+    const h = createHarness();
+    h.audioCtx.sourceDelayMs = 500;
+    h.run(`
+        globalThis.row = document.createElement("div");
+        row.dataset.messageId = "m1";
+        const container = document.createElement("div");
+        container.className = "message-audio";
+        row.appendChild(container);
+        for (let i = 0; i < 3; i++) {
+            const b = document.createElement("button");
+            b.className = "audio-play-btn";
+            b.dataset.audioFile = "a" + i + ".wav";
+            b.addEventListener("click", () => requestAudioPlayback(b, "default", "a" + i + ".wav", row));
+            container.appendChild(b);
+        }
+        playbackResumeFromSelection = true;
+        const btns = [...container.querySelectorAll(".audio-play-btn")];
+        btns[1].dispatchEvent(new Event("click")); // dispatch the middle button's click
+    `);
+    assert.equal(h.get("playbackState.mode"), "sequence");
+    assert.equal(h.get("playbackState.index"), 1);
+    assert.equal(h.get("playbackState.messageId"), "m1");
+    h.run("cancelActiveTransport()");
+});
+
+test("chat.js wires persisted AND live buttons through the same requestAudioPlayback shape", () => {
+    // Source contract: all four call sites must pass the BUTTON ELEMENT as
+    // the first argument and the ROW as the last — that identity is what
+    // makes clickedIndex resolve. A site passing anything else would
+    // degrade every click on that path to the -1 single-item fallback
+    // (the silent-selection-loss shape this suite now guards).
+    const chat = fs.readFileSync(path.join(STATIC_DIR, "chat.js"), "utf8");
+    const wires = chat.match(/requestAudioPlayback\(playBtn, [^)]+, row\)/g) || [];
+    assert.ok(wires.length >= 4, `expected >=4 requestAudioPlayback(playBtn, ..., row) call sites, found ${wires.length}`);
+    for (const w of wires) {
+        assert.ok(w.startsWith("requestAudioPlayback(playBtn,"));
+        assert.ok(w.endsWith(", row)"));
+    }
 });
 
 // --- R1/E2 CSS contract (chunk 4) ------------------------------------------
