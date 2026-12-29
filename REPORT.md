@@ -1,147 +1,168 @@
-# REPORT — TalkWithMe Play & Playback Comprehensive (MERGED deliverable)
+# REPORT — TalkWithMe Refresh-Restart Bug Fix (MERGED deliverable)
 
 Branch: `feature/play-playback-comprehensive` · Worktree:
 `/home/llm/Program development projects/talkwithme-playback/merge`
-Base: `5aa378a` · Spec commit: `545012c` · Spec: `docs/spec-play-playback-comprehensive.md` (binding)
+Base: `860d9a4` (bug spec) · Merge commits: `46f028f` (fix + docs) + `3016448` (tests)
+Spec: `docs/BUG-refresh-sequence-restart.md` · Feature spec: `docs/spec-play-playback-comprehensive.md` (R5/R6)
 
-## Authorship (dual-track wave, 2026-12-26 revision)
+Supersedes the wave-1 Play & Playback REPORT.md (Captain-verified 2026-12-28); the
+previous report remains in git history at `860d9a4` and earlier.
 
-- **Track A** — Data profile, kanban `t_5322fd75`, branch `twm-playback-track-a` @ `ad78d36`
-  (6 commits from base; pytest 1150 ≥ 1142 baseline; Node 15/15; clean tree; REPORT committed).
-- **Track B** — O'Brien profile, kanban `t_6790a86e`, branch `twm-playback-track-b` @ `e33d301`
-  (7 commits from base; pytest 1153 ≥ 1142 baseline; Node 15/15; clean tree; REPORT committed).
-- **Merge + visual QA** — Ava (default profile), kanban `t_e76fb323`. Ava picked the best
-  pieces per requirement (R1–R8), implemented the merged result, fixed one merged defect,
-  and ran the spec §8 visual-QA gate on a :8001 test instance. Production :8000 untouched.
+## Authorship (dual-track standard — both sign-offs)
 
-## Merge history
+| Track | Card | Author | Branch head | Contribution |
+|-------|------|--------|-------------|--------------|
+| C | t_f4d326fb | **Data** | `c756470` | Root cause + one-line fix; `dispatchEvent`/`Event` harness infra; `chat.js` 4-site wiring source-contract test |
+| D | t_794aac29 | **O'Brien** | `d886638` | Root cause + identical one-line fix (independent); settings-combination 4-cell repro matrix; `clickedIndex` position tests; config-resolution trace; refresh-rebuild audit; R5 field hint (`templates/index.html`); `docs/testing.md` + `docs/README.md` reachability fix |
 
-```
-(HEAD, after this report) docs: merged REPORT — dual-track deliverable, both sign-offs
-34399de fix(playback): R8 visual obviousness — disabled transport buttons join stop's dimming
-890044f feat(playback): merged R5/R6 precedence — Track A semantics on Track B mechanics
-2b0f20d Merge branch 'twm-playback-track-b' into feature/play-playback-comprehensive
-e33d301 (Track B tip) … 545012c (spec) … 5aa378a (base)
-```
+**Sign-off: Data (Track C) + O'Brien (Track D)** — both tracks independently traced the
+same root cause and applied the same fix; convergence recorded below. This merged
+deliverable carries both authors' sign-off per the dual-track standard.
 
-`2b0f20d` merged Track B into the branch (17 files, +2076/−9, clean tree). `890044f`
-ported Track A's R5/R6 click semantics onto Track B's mechanics (+3 precedence tests).
-`34399de` fixed defect D1 found during visual QA (+1 CSS contract test).
+## Root cause (convergent, file:line evidence)
 
-## Merge decisions
+`static/tts.js:660` (pre-fix):
 
-1. **Base = Track B.** Its state machine (`playbackState` in `static/tts.js`), section-level
-   partial PUT contract, `AudioContext.suspend()/resume()` pause (frozen clock), header
-   button ids (`#btn-skip-back` / `#btn-pause-play` / `#btn-skip-forward`), and live-streaming
-   navigation (`liveNavTo()`) were kept wholesale. Track A's separate `static/playback.js`
-   module was deliberately NOT carried over — one state shape, one file, per spec §2.
-2. **Track A's R5/R6 semantics ported by hand** (`890044f`): S1 ON → click restarts the full
-   sequence from item 0; S2 ON → click starts from the clicked item; **both ON → selection
-   wins** (spec V6 precedence). Track B's original mechanic collapsed both settings to
-   "clicked item"; Track A's differentiated semantics are the spec-correct reading and are
-   now locked by 3 tests in `tests/test_playback_state.js`.
-3. **Track A's full-replacement PUT rejected.** A full-replacement `playback` section would
-   wipe the flags whenever a client omits them — exactly the `show_tool_calls` reset bug
-   pattern AGENTS.md forbids. Track B's section-level partial update (absent key = keep
-   current values) is the merged contract.
-4. **Defect D1 fixed in the merge** (`34399de`): disabled transport buttons rendered at full
-   opacity (only `#btn-stop-audio:disabled` had the dimming rule). Spec R8 + R2 make
-   undimmed disabled controls a genuine defect. Fix: one shared rule dimming all four
-   transport buttons (opacity 0.35, `cursor: not-allowed`), plus a CSS contract test that
-   fails if any of the four loses the rule.
-5. **Track A's illuminator ownership guard: moot.** Track B's D5 ownership tokens
-   (`setIlluminator()` token + `clearIlluminatorFor(token)` no-op-when-stale) and its
-   issue-#174 `belongsToMessage()` conversions provide the same late-callback protection.
-   No follow-up needed.
-
-## Divergence table (as merged)
-
-| Aspect | Track A | Track B | Merged outcome |
-|---|---|---|---|
-| PUT `playback` | full replacement | section-level partial | **B** (wipe-safety) |
-| Architecture | new `static/playback.js` | ~597 lines in `static/tts.js` | **B** |
-| State shape | frozen `PLAYBACK_PHASE` | `{phase, mode, messageId, items, index, session}` | **B** |
-| Button ids | `#btn-playback-*` | `#btn-skip-back` etc. | **B** |
-| Illuminator | `belongsToMessage()` guard (#174) | ownership tokens + `.audio-item-active/-paused` CSS + contract test | **B** (A's guard moot, see decision 5) |
-| Skip-back | restartFirst/pending | `skipBackPresses` counter | **B** |
-| Live streaming nav | not covered | `liveNavTo()` | **B** |
-| R5/R6 click semantics | S1 full / S2 selection / both→S2 | either ON ⇒ clicked item | **A's semantics** (spec V6), on B's mechanics |
-
-## Per-requirement status (merged, live-QA verified on :8001)
-
-| Req | Status | Evidence |
-|-----|--------|----------|
-| R1 per-item illuminator | done | G6-playing-clean.png (pixel+vision PASS: exactly one accent-lit button), shot 19, DOM polls G4/G5 (`nAct=1`, index tracks sequence 2→3, `srcs=1`, `ctx=running`, button identity stable across progression) |
-| R2 pause/play | done | G5-paused-verified.png (pixel+vision PASS: paused item lit, ▶ icon, frozen clock), F2-paused-dark, QA-A live (pause froze clock 2.112→2.112; resume restored) |
-| R3 skip-back | done | QA-A live: first press restarts current item, later presses step, head clamps without wrap |
-| R4 skip-forward | done | QA-A live: steps one item; tail clamp idempotent no-op at last item |
-| R5 restart-full-sequence | done | QA-A live (S1 ON → click restarts sequence from item 0); settings persistence verified across reload |
-| R6 resume-from-selection | done | QA-B live (S2-only → start at clicked index 2; both ON → selection wins, index 1 not 0); room scoping live (room switch fully clears transport, no auto-resume on return) |
-| R7 Stop invariance | verified | Shot 14 (vision PASS), QA-B (stop mid-sequence → fully settled, no phantom resume), G4/G5/G6 (stop → clean idle every time); all pre-existing suites green untouched; `tts.cancel_generation_on_stop` path unchanged |
-| R8 styling & a11y | done | Illuminator CSS across all four themes via variables; D1 fix (`34399de`) + CSS contract test; transports dimmed when disabled (shot 15, F6); `title` + `aria-label` on all transport buttons |
-
-## Gate evidence (V8) at merged HEAD
-
-- pytest: **1153 passed** (baseline 1142) — `.venv/bin/python -m pytest` (no CLI `-q`;
-  pytest.ini `addopts = -q` doubles it and hides the summary).
-- Node suites: **15/15 passed, 0 failed** (`node_sweep.sh` over `tests/test_*.js`).
-- `tests/test_playback_state.js`: **36/36** (Track B's 32 + 3 merged-precedence tests +
-  1 D1 CSS contract test).
-- No code changes since `34399de` (QA fixtures only — all untracked, never committed).
-
-## Visual QA (spec §8, V1–V9) — CLOSED
-
-Test instance: uvicorn `app.main:app` on **127.0.0.1:8001** (own venv; production :8000 and
-its systemd unit never touched). QA fixture room "QA Test" (synthetic tone WAVs + handwritten
-`history.json`; production `settings.yaml`/personas copied read-only as untracked fixtures).
-Browser session `twm-qa`; screenshots in `~/.hermes/cache/scratch/twm-playback-qa/`.
-
-Verified states (shots): V1 header order/glyphs/disabled (01) · room history render (02) ·
-settings modal defaults both unchecked (03) · legacy replay V7-pre (04/05) · D1 dimming
-(15, F6) · sequence playback + illuminator (**G6-playing-clean**, 19, G4/G5 DOM polls) ·
-paused (**G5-paused-verified**, F2, 17/18) · all four themes (16-dark/light/matrix/blues,
-F1/F3/F4/F5b) · stop invariance (14) · settings modal both-ON (F7) · clean idle (H1, F6).
-
-**Adjudication notes (method, for future QA runs):**
-
-- **Computed-style reads without a preceding `capture_screenshot()` can be stale** in this
-  harness (proved: same button read navy before a capture, accent after — the capture forces
-  the paint flush). Post-capture reads are authoritative; pixel sampling (PIL) is the final
-  arbiter for colour/count claims.
-- **`capture_screenshot()` latency is variable (~0.4–8 s).** Every apparent "playback died"
-  observation (G1/G2/G3 runs) was ultimately **natural sequence completion** measured after
-  a slow capture — never a killer. G4/G5 fine-grained polling proved 13+ s of perfect
-  stability (`nAct=1`, `srcs=1`, `ctx=running`, illuminator tracking index progression).
-- **vision_analyze is unreliable for fine colour/count on this UI** (three claims
-  contradicted by DOM/pixels: "all buttons orange" = the pre-existing 🔁 glyph; "two lit"
-  = transition frames/glow bleed). Its layout/theme/cursor claims were consistently correct.
-  Colour/count assertions must be overruled by pixel sampling or post-capture DOM reads.
-- **Clip filenames must satisfy `_CLIP_NAME_RE`** (`app/persistence.py`: digits-only or
-  `pending_<hex8>` index segment) — letter-suffixed fixture names 404 at the serve route.
-- QA fixture Maggie tones regenerated to 4/4/10/4 s (`_10.._13.wav`) so captures land
-  mid-item; superseded `_0.._3.wav` remain on disk, unreferenced. Untracked; never committed.
-- Playback flags left **both ON** on :8001 for Captain's live test; shipped defaults are
-  unchecked (documented in shot 03). Toggle in General Settings → Chat Behaviour.
-
-## Known gaps / follow-ups
-
-- None blocking. Optional polish: the paused pulse cue is subtle in stills (animation
-  invisible in a screenshot; F2/G5 vision PASS; motion is fine live).
-- Track A's `static/playback.js` and button ids were not carried over (decision 1) — its
-  branch remains available at `twm-playback-track-a` for reference.
-
-## How to run the test instance
-
-```bash
-cd "/home/llm/Program development projects/talkwithme-playback/merge"
-.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001
-# open http://127.0.0.1:8001 — room "QA Test" carries the seeded audio fixture
+```js
+const startIndex = playbackResumeFromSelection ? clickedIndex : 0;
 ```
 
-Production (:8000, `/home/llm/voice-stack/TalkWithMe/`) was used read-only as a reference
-for fixture seeding and was never modified.
+When `resume_from_selection` (R6) is false, `clickedIndex` is discarded and every
+sequence click starts at item 0 — regardless of which bubble was clicked. The
+`clickedIndex` computation itself (~`:644–645`, with a defensive `-1` fallback) was
+correct on both persisted-row and live-row paths.
 
-## Upstream
+**Verdict (AC4 resolution): spec gap / mis-implementation of intent, NOT a conforming
+behaviour and NOT a regression.** The Captain's requirement texts for both R5
+("start over again **when they select a bubble**… **start where the user has selected**")
+and R6 ("**restart playback from where I select**") say the selection always wins.
+Per AC4, the selection is honoured in every settings combination where a sequence
+starts; R5/R6 govern sequence **scope**, not the **start point**. Track C stated this
+verdict; Track D's matrix and spec reading agree; adopted for the merged deliverable.
 
-Local-only per the completion contract. Push/PR = Captain's call, always (standing rule:
-nothing loads to GitHub without direct per-action permission).
+## Live settings state discovered
+
+`:8001` service config (traced via `app/config.py:492`/`:501` path resolution + service
+cwd): `playback: {restart_full_sequence: true, resume_from_selection: false}` — the
+**R5-alone cell**, exactly the combination where the bug fires. Masking fact: prior
+merged QA had left BOTH flags ON, which hid the bug (the R6=true path started at
+`clickedIndex` correctly). AC7 QA therefore ran against the Captain's live R5-alone
+combination, unchanged.
+
+## Reproduction evidence
+
+Track D 4-cell settings-combination matrix (at base, before fix):
+
+| R5 restart_full_sequence | R6 resume_from_selection | Observed (base) | Expected | |
+|---|---|---|---|---|
+| false | false | single-item | single-item | PASS |
+| **true** | **false** | `{"kind":"sequence","startIndex":0,"items":3}` | startIndex = clicked | **FAIL << BUG** |
+| false | true | `{"kind":"sequence","startIndex":1,"items":3}` | startIndex = clicked | PASS |
+| true | true | `{"kind":"sequence","startIndex":1,"items":3}` | startIndex = clicked | PASS |
+
+Tail: `1 CELL(S) MISMATCH — bug present`; after fix: `ALL CELLS MATCH EXPECTED` (exit 0).
+
+Track C RED repro (pre-fix): `assert.equal(h.get("playbackState.index"), 1)` →
+`actual: 0, expected: 1` across the three R5-alone tests.
+
+**Refresh audit (Track D):** persisted-row and live-row click wiring is identical;
+`playbackState` correctly resets to idle on reload; `.audio-play-btn` DOM order stable.
+The bug is settings-driven, not refresh-specific — "refresh" in the Captain's report is
+the context in which he noticed it, not a separate defect.
+
+## Fix
+
+`static/tts.js` — one line, identical in both tracks (convergent):
+
+```js
+// before
+const startIndex = playbackResumeFromSelection ? clickedIndex : 0;
+// after
+const startIndex = clickedIndex;
+```
+
+Stop-button path (R7) untouched — AC5 invariance preserved (Track D: `test_stop_button.js`
+green; mute-lift test green).
+
+## Merge adjudication
+
+- **Track D files taken wholesale** as the broader base: `static/tts.js`,
+  `templates/index.html` (R5 field hint), `docs/testing.md` (coverage map),
+  `docs/README.md` (plan-list reachability — fixes the base `test_docs.py` failure
+  `1 failed, 1152 passed` caused by the unlisted bug-spec doc), `tests/test_playback_state.js`
+  (settings-combination matrix + `clickedIndex` position tests).
+- **Track C harness layered on top**: `dispatchEvent(evt)` on the fake element + `Event`
+  stand-in in the vm sandbox + the dispatched-click test shape; Track C's `chat.js`
+  source-contract regex (`requestAudioPlayback\(playBtn, [^)]+, row\)` ≥ 4 wires).
+- Split into two logical commits: `46f028f` (fix + docs) and `3016448` (tests).
+
+## AC1–AC7 checklist
+
+- [x] **AC1** After refresh, clicking any play-audio bubble starts from that bubble —
+  verified live on :8001 (AC7 clause 1 below) + locked by the settings-combination matrix.
+- [x] **AC2** Live-session (no-refresh) behavior identical — AC7 clause 2 + Track D
+  (same functions, same wiring; full suites green).
+- [x] **AC3** After a sequence plays through, the next click starts at the clicked item —
+  verified live (AC7 clause 3: full 4-item playthrough, then re-click started at the
+  clicked item) + Track D test (click on item 1 of 3 plays items 1–2, never item 0).
+- [x] **AC4** Coherent documented semantics; verdict above; R5 field hint updated;
+  `docs/testing.md` + suite header carry the invariant.
+- [x] **AC5** Stop invariance (R7): stop path untouched; `test_stop_button.js` green.
+- [x] **AC6** Test coverage: settings-combination matrix, `clickedIndex` position tests,
+  persisted-row dispatched-click test, 4-site wiring contract; suite tails below.
+- [x] **AC7** Merge gate — visual QA on :8001 executed by Ava (evidence below);
+  **Captain retest pending** (wave closes only on his CAPTAIN VERIFIED).
+
+## Suite tails (at merged HEAD `3016448`, re-run fresh 2026-12-28)
+
+- pytest: **1153 passed** (≥ 1153 baseline, exit 0, zero failures/errors)
+- Node: **15/15 suites passing** (≥ 15/15 baseline)
+- `tests/test_playback_state.js`: **41/41** (baseline 37 + 4 new)
+- Track gates re-verified pre-merge in both worktrees: pytest 1153 + Node 15/15 each.
+
+## AC7 visual QA evidence (Ava, 2026-12-28/29, :8001, merged code)
+
+Service: `talkwithme-qa8001.service` restarted 22:16:48 CST (MainPID 781219), exact
+cmdline preserved, cwd = merge worktree, serving merged code. Production `:8000`
+untouched (pid 2568). Flags kept at the Captain's live R5-alone combination.
+
+Fixture: QA Test room rebuilt to spec — Maggie 4 tones (4/4/10/4 s), user 2 (2 s),
+Scarlett 3 (3 s); 24 kHz 16-bit mono sine tones; clip names satisfy `_CLIP_NAME_RE`.
+
+1. **Clause 1 — refresh → click mid-conversation bubble:** clicked Maggie item index 2
+   after a full page reload. DOM (immediate post-click): `activeIdx: 2, mode: sequence`
+   — playback started AT the selection and the illuminator landed on it (with the bug it
+   would have started at index 0). Screenshots `01-fixture-loaded.png`,
+   `02-click-item2-immediate.png` (1920×1080); vision_analyze confirms the red
+   illuminator ring on the 3rd button of Maggie's row.
+2. **Clause 2 — live-session (no-refresh) regression:** within one page load: click
+   index 2 → sequence played → natural end (DOM: `mode: null`, `activeCount: 0`) →
+   re-click index 1 → started at index 1 (`activeIdx: 1, mode: sequence`). Screenshots
+   `03-sequence-end-idle.png`, `04-reclick-item1-starts-at-1.png`.
+3. **Clause 3 — full playthrough then re-click** (the Captain's exact complaint: "even if
+   I let it play through it's still only goes back to the beginning"): clicked item 1 →
+   illuminator walked 0→1→2→3 at t=0/4/8/18 s (matching the 4/4/10/4 s tone durations)
+   → retired at t=22 s → re-clicked index 2 → **started at index 2**
+   (`activeIdx: 2, mode: sequence`). Screenshot
+   `05-full-playthrough-then-reclick.png`; vision_analyze confirms the illuminator on
+   the 3rd button.
+
+All five screenshots vision_analyzed: QA Test room, 4 message rows, 9 audio buttons,
+layout intact, no defects. Note on shot 03: the clicked button shows a hover ring in the
+pixels (cursor parked at the click coordinates); the DOM state asserted before capture
+was clean idle (`activeCount: 0`, `mode: null`, zero `.speaking` rows), so the ring is
+browser `:hover` styling, not a residual illuminator.
+
+## Constraints honoured
+
+- **No GitHub push** — local commits only (Captain's per-action approval rule).
+- Production `:8000` / `talkwithme.service` untouched throughout.
+- `:8001` transient unit restarted with its exact original cmdline.
+- QA flags left at the Captain's live combination (`restart_full_sequence: true`,
+  `resume_from_selection: false`) for his retest.
+
+## Wave status
+
+Implementation + gates + AC7 QA complete. **Awaiting Captain retest on :8001 →
+CAPTAIN VERIFIED comment → wave closes.** GitHub push remains the Captain's per-action
+call.
