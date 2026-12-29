@@ -184,6 +184,26 @@ html, body {
     padding: 6px 10px !important;
 }
 
+/*
+ * Captain fix 2026-12-28: all four playback transport buttons share ONE
+ * identical fixed box. Glyph advance widths differ per symbol (skip icons
+ * render wider than pause/stop), so content-sized boxes came out mismatched
+ * (measured 37.8 / 30.8 / 32.6 / 37.8 px). Pinning width + centering makes
+ * every transport button the exact same size in any browser engine; the
+ * icon inside may render at whatever size its font gives it.
+ */
+#btn-skip-back,
+#btn-pause-play,
+#btn-stop-audio,
+#btn-skip-forward {
+    width: 2.4rem;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
 #tts-icon.muted::after {
     content: " \274C";
 }

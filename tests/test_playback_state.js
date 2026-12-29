@@ -946,7 +946,7 @@ test("updateTransportButtonUI mirrors state: disabled idle, icon+title+E1 positi
     assert.equal(h.get("pausePlayBtn.disabled"), true);
     assert.equal(h.get("skipBackBtn.disabled"), true);
     assert.equal(h.get("skipForwardBtn.disabled"), true);
-    assert.equal(h.get("pausePlayBtn.innerHTML"), "\u23F8");
+    assert.equal(h.get("pausePlayBtn.innerHTML"), "\u23F8\uFE0E");
 
     h.run("noteLivePlaybackStart({ messageId: 'm1', buffer: { id: 's0' } });");
     h.run("noteLivePlaybackStart({ messageId: 'm1', buffer: { id: 's1' } });");
@@ -963,7 +963,7 @@ test("updateTransportButtonUI mirrors state: disabled idle, icon+title+E1 positi
     assert.equal(h.get("skipForwardBtn['aria-label']"), h.get("skipForwardBtn.title"));
 
     h.run("pausePlayback()");
-    assert.equal(h.get("pausePlayBtn.innerHTML"), "\u25B6"); // ▶ while paused
+    assert.equal(h.get("pausePlayBtn.innerHTML"), "\u25B6\uFE0E"); // ▶ while paused (text presentation pinned)
     assert.equal(h.get("pausePlayBtn.title"), "Resume playback — sentence 2 of 2");
     assert.equal(h.get("pausePlayBtn.disabled"), false); // paused stays enabled (R2)
 

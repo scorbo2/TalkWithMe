@@ -307,7 +307,7 @@ function updateTransportButtonUI() {
     if (pausePlayBtn) {
         pausePlayBtn.disabled = !active;
         const paused = tr.phase === "paused";
-        pausePlayBtn.innerHTML = paused ? "\u25B6" : "\u23F8";
+        pausePlayBtn.innerHTML = paused ? "\u25B6\uFE0E" : "\u23F8\uFE0E";
         pausePlayBtn.title = (paused ? "Resume playback" : "Pause playback") + position;
         if (pausePlayBtn.setAttribute) {
             pausePlayBtn.setAttribute("aria-label", pausePlayBtn.title);
